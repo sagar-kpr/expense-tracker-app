@@ -20,6 +20,7 @@
     "test:titles": "node --experimental-strip-types --test services/transactionTitle.test.mjs",
     "test:business": "node --experimental-strip-types --test services/business.test.mjs",
     "test:trends": "node --experimental-strip-types --test services/trends.test.mjs",
+    "test:ring-layout": "node --experimental-strip-types --test services/ringLayout.test.mjs",
     "test:planning": "node --experimental-strip-types --test services/planning.test.mjs",
     "test:worker": "node --experimental-strip-types --test cloudflare-worker/src/index.test.mjs"
   },

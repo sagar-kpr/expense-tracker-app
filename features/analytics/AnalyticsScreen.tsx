@@ -6,13 +6,14 @@ import Animated, { FadeIn } from "react-native-reanimated";
 
 import MoneyText from "@/components/MoneyText";
 import { useTheme } from "@/context/ThemeContext";
+import CategoryDonut, { type CategorySlice } from "@/features/analytics/CategoryDonut";
 import { useFinance } from "@/features/useFinance";
 import { getClientTotals } from "@/services/business";
 import { formatPercent, getBusinessMetrics, getChangePercent } from "@/services/financialMetrics";
 import { forecastSpending } from "@/services/planning";
 import { getCategoryChanges, getDayIndex, getPeriodDays, getRunningTotals } from "@/services/trends";
 import { useAmountVisibilityStore } from "@/store/useAmountVisibilityStore";
-import { AnimatedMoney, BarChart, Button, Card, Chip, Donut, EmptyState, IconButton, IconTile, LineChart, PairedBars, PressableScale, ProgressBar, Reveal, Screen, SectionHeader } from "@/ui";
+import { BarChart, Button, Card, Chip, EmptyState, IconButton, IconTile, LineChart, PairedBars, PressableScale, ProgressBar, Reveal, Screen, SectionHeader } from "@/ui";
 import { toDate } from "@/utils/dates";
 import { formatMoney } from "@/utils/money";
 
@@ -30,8 +31,11 @@ export default function AnalyticsScreen() {
   const forecast = period.current ? forecastSpending(expense, period.start, period.end) : null;
   const top = categories.slice(0, 5);
   const rest = categories.slice(5).reduce((sum, item) => sum + item.value, 0);
-  const segments = [...top.map((item) => ({ key: item.key, value: item.value, color: item.meta.color })), ...(rest > 0 ? [{ key: "rest", value: rest, color: theme.subText }] : [])];
-  const picked = segments.find((segment) => segment.key === selected);
+  const slices: CategorySlice[] = [
+    ...top.map((item) => ({ key: item.key, label: item.key, icon: item.meta.icon, value: item.value, color: item.meta.color })),
+    ...(rest > 0 ? [{ key: "rest", label: "Everything else", icon: "grid" as const, value: rest, color: theme.subText }] : []),
+  ];
+  const picked = slices.find((slice) => slice.key === selected);
   const weekdays = WEEKDAYS.map((label) => ({ key: label, label, value: 0, highlighted: false }));
 
   for (const item of items) {
@@ -68,15 +72,16 @@ export default function AnalyticsScreen() {
           <Card style={styles.center}>
             {expense > 0 ? (
               <>
-                <Donut onSelect={setSelected} segments={segments} selectedKey={picked?.key ?? null} size={216} trackColor={theme.elevated}>
-                  <Text style={[styles.label, { color: theme.subText }]}>{picked ? (picked.key === "rest" ? "Everything else" : picked.key) : "Spent"}</Text>
-                  <AnimatedMoney hidden={hidden} style={[styles.total, { color: theme.text }]} value={picked?.value ?? expense} />
-                  {picked ? <Text style={[styles.label, { color: theme.subText }]}>{formatPercent((picked.value / expense) * 100)}</Text> : null}
-                </Donut>
+                <CategoryDonut hidden={hidden} onSelect={setSelected} selectedKey={picked?.key ?? null} slices={slices} total={expense} />
                 <Text style={[styles.compare, { color: change === null || change === 0 ? theme.subText : change > 0 ? theme.danger : theme.primary }]}>
                   {change === null ? "No earlier spending to compare" : change === 0 ? `Same as ${previousName}` : `${formatPercent(Math.abs(change))} ${change > 0 ? "more" : "less"} than ${previousName}`}
                 </Text>
-                {picked && picked.key !== "rest" ? <Button label={`See ${picked.key} details`} onPress={() => openCategory(picked.key)} style={{ alignSelf: "stretch" }} tone="soft" /> : null}
+                {picked ? (
+                  <View style={styles.actions}>
+                    <Button label="Show all" onPress={() => setSelected(null)} style={styles.action} tone="soft" />
+                    {picked.key !== "rest" ? <Button label="See details" onPress={() => openCategory(picked.key)} style={styles.action} /> : null}
+                  </View>
+                ) : null}
               </>
             ) : (
               <EmptyState icon="pie-chart-outline" text="Expenses you add will be broken down here." title="Nothing spent in this period" />
@@ -222,7 +227,8 @@ const styles = StyleSheet.create({
   periods: { gap: 9 },
   center: { gap: 18, paddingVertical: 26 },
   label: { fontSize: 13, fontWeight: "600" },
-  total: { fontSize: 28, fontWeight: "800", letterSpacing: -0.8, textAlign: "center", width: "100%" },
+  actions: { flexDirection: "row", gap: 10 },
+  action: { flex: 1, paddingHorizontal: 10 },
   compare: { fontSize: 14, fontWeight: "700", textAlign: "center" },
   pair: { flexDirection: "row", gap: 12 },
   stat: { gap: 7 },

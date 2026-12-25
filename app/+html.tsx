@@ -22,7 +22,8 @@ export default function Html({ children }: PropsWithChildren) {
         />
         <meta name="theme-color" content="#16A34A" />
         <link rel="manifest" href="/manifest.json" />
-        <link rel="apple-touch-icon" href="/adaptive-icon-foreground.png" />
+        {/* iOS darkens icons with a white background, so this one is solid green. */}
+        <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
         <link rel="icon" href="/favicon.png" />
         <ScrollViewStyleReset />
         <style>{`

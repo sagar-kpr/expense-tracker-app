@@ -4,7 +4,8 @@ import { StyleSheet, Text, View } from "react-native";
 import Animated, { FadeIn, FadeInDown } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import CategoryRing from "@/features/auth/CategoryRing";
+import CategoryRing, { useRingCategory } from "@/features/auth/CategoryRing";
+import CyclingHeadline from "@/features/auth/CyclingHeadline";
 import { INTRO_BACKGROUND } from "@/features/intro/Intro";
 import { useIntro } from "@/store/useIntro";
 import { Button, PressableScale } from "@/ui";
@@ -15,6 +16,7 @@ const rise = (delay: number) => FadeInDown.delay(delay).springify().damping(19).
 export default function WelcomeScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const category = useRingCategory();
   const [stage, setStage] = useState({ width: 0, height: 0 });
   const introDone = useIntro((state) => state.done);
 
@@ -28,10 +30,10 @@ export default function WelcomeScreen() {
           <Text style={styles.brandText}>Expense Tracker</Text>
         </Animated.View>
         <View onLayout={(event) => setStage(event.nativeEvent.layout)} style={styles.stage}>
-          {stage.height > 0 ? <CategoryRing size={Math.min(stage.width, stage.height - 12, 352)} /> : null}
+          {stage.height > 0 ? <CategoryRing active={category} size={Math.min(stage.width, stage.height - 12, 352)} /> : null}
         </View>
-        <Animated.Text accessibilityRole="header" entering={rise(160)} style={styles.title}>Every rupee,{"\n"}accounted for.</Animated.Text>
-        <Animated.Text entering={rise(230)} style={styles.text}>See where your money goes, without the paperwork.</Animated.Text>
+        <CyclingHeadline color={category.color} word={category.key.toLowerCase()} />
+        <Animated.Text entering={rise(230)} style={styles.text}>Every payment sorted, so nothing slips by.</Animated.Text>
         <Animated.View entering={rise(310)}>
           <PressableScale accessibilityLabel="Create account" onPress={() => router.push("/(auth)/signup")} style={styles.primary}><Text style={styles.primaryText}>Create account</Text></PressableScale>
         </Animated.View>
@@ -49,7 +51,6 @@ const styles = StyleSheet.create({
   brand: { alignItems: "center", flexDirection: "row", gap: 10 },
   brandText: { color: "#FFFFFF", fontSize: 17, fontWeight: "800", letterSpacing: -0.3 },
   stage: { alignItems: "center", flex: 1, justifyContent: "center", minHeight: 0 },
-  title: { color: "#FFFFFF", fontSize: 36, fontWeight: "800", letterSpacing: -1.3, lineHeight: 41 },
   text: { color: "rgba(255,255,255,0.76)", fontSize: 16, lineHeight: 24, marginBottom: 24, marginTop: 10 },
   primary: { alignItems: "center", backgroundColor: "#C9F26B", borderRadius: 18, justifyContent: "center", minHeight: 56 },
   primaryText: { color: "#0A2E26", fontSize: 16, fontWeight: "800" },
