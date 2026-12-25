@@ -18,6 +18,8 @@ export type ReportData = {
   baseSalary: number;
   extraFunds: number;
   categories: ReportCategory[];
+  /** Business accounts only. */
+  clients: { name: string; amount: number; share: number }[];
   changes: CategoryChange[];
   /** Spending on each day of the period. */
   daily: number[];
@@ -74,7 +76,8 @@ export const getHighlights = (data: ReportData, { showIncome }: ReportOptions) =
   if (top) highlights.push(top.name === "Other" ? `${percent(top.share)} of spending has no category yet.` : `${top.name} was the largest category, at ${percent(top.share)} of spending.`);
   if (biggest) highlights.push(`The largest payment was ${formatMoney(biggest.amount)}${biggest.date ? ` on ${day(biggest.date)}` : ""} (${biggest.category}).`);
   if (change) highlights.push(`${change.category} ${change.difference > 0 ? "rose" : "fell"} by ${formatMoney(Math.abs(change.difference))} compared with ${data.current ? "this point last" : "the previous"} ${data.isSalary ? "cycle" : "month"}.`);
-  if (showIncome && data.available > 0) highlights.push(data.remaining >= 0 ? `${percent(data.remaining / data.available)} of the available money ${data.current ? "is still left" : "was left at the end"}.` : `Spending went ${formatMoney(-data.remaining)} over the available money.`);
+  if (showIncome && !data.isSalary && data.available > 0) highlights.push(data.remaining >= 0 ? `Profit was ${percent(data.remaining / data.available)} of income.` : `Expenses were ${formatMoney(-data.remaining)} more than income.`);
+  if (showIncome && data.isSalary && data.available > 0) highlights.push(data.remaining >= 0 ? `${percent(data.remaining / data.available)} of the available money ${data.current ? "is still left" : "was left at the end"}.` : `Spending went ${formatMoney(-data.remaining)} over the available money.`);
 
   return highlights;
 };
@@ -145,6 +148,7 @@ ${breakdown.length ? `<section><h2>Where the money came from</h2><div class="lin
 ${data.spent > 0 ? `<section><h2>Highlights</h2><ul>${getHighlights(data, options).map((text) => `<li>${escapeHtml(text)}</li>`).join("")}</ul></section>
 <section><h2>Spending by category</h2><div class="split">${donut(data.categories, money(data.spent))}<table>${data.categories.map((item) => `<tr><td><i class="dot" style="background:${item.color}"></i>${escapeHtml(item.name)}</td><td class="num muted">${percent(item.share)}</td><td class="num">${money(item.amount)}</td></tr>`).join("")}</table></div></section>
 <section><h2>Spending by day</h2>${dailyChart(data.daily, data.startDate)}<div class="muted">Money was spent on ${activeDays} of ${data.daily.length} days.</div></section>` : `<section><p class="muted">Nothing was spent in this period.</p></section>`}
+${showIncome && data.clients.length ? `<section><h2>Income by client</h2><table>${data.clients.map((item) => `<tr><td class="wrap">${escapeHtml(item.name)}</td><td class="num muted">${percent(item.share)}</td><td class="num">${money(item.amount)}</td></tr>`).join("")}</table></section>` : ""}
 ${showTransactions && transactions.length ? `<section class="long"><h2>Transactions (${transactions.length})</h2><table><thead><tr><th>Date</th><th>Details</th><th>Category</th><th class="num">Amount</th></tr></thead><tbody>${transactions.map((item) => `<tr><td style="white-space:nowrap">${item.date ? escapeHtml(day(item.date)) : "Unknown"}</td><td class="wrap">${escapeHtml(item.title)}</td><td>${escapeHtml(item.category)}</td><td class="num ${item.income ? "in" : ""}">${item.income ? "+" : ""}${money(item.amount)}</td></tr>`).join("")}</tbody></table></section>` : ""}
 <footer>Made with Expense Tracker from transactions recorded in the app. This is not a bank statement.</footer>
 </body></html>`;

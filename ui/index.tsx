@@ -14,6 +14,7 @@ export { default as AnimatedMoney } from "@/ui/AnimatedMoney";
 export { default as BarChart } from "@/ui/BarChart";
 export { default as Donut } from "@/ui/Donut";
 export { default as HeroCard } from "@/ui/HeroCard";
+export { default as PairedBars } from "@/ui/PairedBars";
 export { default as PressableScale } from "@/ui/PressableScale";
 export { default as LineChart } from "@/ui/LineChart";
 export { default as ProgressBar } from "@/ui/ProgressBar";

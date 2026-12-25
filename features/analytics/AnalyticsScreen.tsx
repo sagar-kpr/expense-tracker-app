@@ -7,11 +7,12 @@ import Animated, { FadeIn } from "react-native-reanimated";
 import MoneyText from "@/components/MoneyText";
 import { useTheme } from "@/context/ThemeContext";
 import { useFinance } from "@/features/useFinance";
+import { getClientTotals } from "@/services/business";
 import { formatPercent, getBusinessMetrics, getChangePercent } from "@/services/financialMetrics";
 import { forecastSpending } from "@/services/planning";
 import { getCategoryChanges, getDayIndex, getPeriodDays, getRunningTotals } from "@/services/trends";
 import { useAmountVisibilityStore } from "@/store/useAmountVisibilityStore";
-import { AnimatedMoney, BarChart, Button, Card, Chip, Donut, EmptyState, IconButton, IconTile, LineChart, PressableScale, ProgressBar, Reveal, Screen, SectionHeader } from "@/ui";
+import { AnimatedMoney, BarChart, Button, Card, Chip, Donut, EmptyState, IconButton, IconTile, LineChart, PairedBars, PressableScale, ProgressBar, Reveal, Screen, SectionHeader } from "@/ui";
 import { toDate } from "@/utils/dates";
 import { formatMoney } from "@/utils/money";
 
@@ -24,7 +25,7 @@ export default function AnalyticsScreen() {
   const [offset, setOffset] = useState(0);
   const [selected, setSelected] = useState<string | null>(null);
   const finance = useFinance(offset);
-  const { available, categories, expense, history, income, index, isSalary, items, period, periods, previousExpense, previousItems, previousPeriod, remaining } = finance;
+  const { available, categories, expense, history, income, index, isSalary, items, period, periods, previousExpense, previousItems, previousPeriod, remaining, spendingLimit } = finance;
   const change = previousExpense === null ? null : getChangePercent(expense, previousExpense);
   const forecast = period.current ? forecastSpending(expense, period.start, period.end) : null;
   const top = categories.slice(0, 5);
@@ -40,6 +41,7 @@ export default function AnalyticsScreen() {
   const busiest = weekdays.reduce((best, day) => (day.value > best.value ? day : best));
   if (busiest.value > 0) busiest.highlighted = true;
 
+  const topClients = isSalary ? [] : getClientTotals(items).slice(0, 3);
   const unit = isSalary ? "cycle" : "month";
   const previousName = period.current ? `this point last ${unit}` : `the previous ${unit}`;
   const days = getPeriodDays(period.start, period.end);
@@ -97,6 +99,32 @@ export default function AnalyticsScreen() {
           </Reveal>
         </View>
 
+        {!isSalary && history.some((item) => item.income > 0 || item.expense > 0) ? (
+          <Reveal index={3}>
+            <SectionHeader title="Income and expense" />
+            <Card><PairedBars hidden={hidden} pairs={history.slice(-6).map((item) => ({ key: item.period.key, label: item.period.shortLabel, income: item.income, expense: item.expense }))} selectedKey={period.key} /></Card>
+          </Reveal>
+        ) : null}
+
+        {!isSalary && topClients.length > 0 ? (
+          <Reveal index={3}>
+            <SectionHeader action="See all" onPress={() => router.push("/clients")} title="Top clients" />
+            <Card style={styles.changes}>
+              {topClients.map((client) => (
+                <View key={client.key} style={styles.category}>
+                  <View style={[styles.flex, { gap: 8 }]}>
+                    <View style={styles.between}>
+                      <Text numberOfLines={1} style={[styles.name, { color: theme.text }]}>{client.name}</Text>
+                      <Text style={[styles.amount, { color: theme.text }]}>{hidden ? "₹ ••••" : formatMoney(client.amount)}</Text>
+                    </View>
+                    <ProgressBar color={theme.primary} height={6} label={`${client.name} share of income`} progress={client.share} trackColor={theme.elevated} />
+                  </View>
+                </View>
+              ))}
+            </Card>
+          </Reveal>
+        ) : null}
+
         {expense > 0 ? (
           <Reveal index={3}>
             <SectionHeader title={period.current ? "Spending so far" : "Spending by day"} />
@@ -144,7 +172,7 @@ export default function AnalyticsScreen() {
                 </Text>
                 <Text style={[styles.label, { color: theme.subText }]}>Day {forecast.daysElapsed} of {forecast.totalDays}</Text>
               </View>
-              <ProgressBar color={forecast.projected > available ? theme.danger : theme.primary} label="Forecast share of available money" progress={available > 0 ? forecast.projected / available : 1} trackColor={theme.elevated} />
+              <ProgressBar color={spendingLimit > 0 && forecast.projected > spendingLimit ? theme.danger : theme.primary} label={isSalary ? "Forecast share of available money" : "Forecast share of usual income"} progress={spendingLimit > 0 ? forecast.projected / spendingLimit : 0} trackColor={theme.elevated} />
             </Card>
           </Reveal>
         ) : null}
@@ -176,7 +204,7 @@ export default function AnalyticsScreen() {
           </Reveal>
         ) : null}
 
-        {history.length > 1 ? (
+        {isSalary && history.length > 1 ? (
           <Reveal index={6}>
             <SectionHeader title="Spending over time" />
             <Card><BarChart bars={history.slice(-6).map((item) => ({ key: item.period.key, label: item.period.shortLabel, value: item.expense, highlighted: item.period.key === period.key }))} hidden={hidden} /></Card>

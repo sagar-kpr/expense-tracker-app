@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createBill, forecastSpending, getBudgetStatus, getDaysUntil, getMonthKey, getNextDueDate, markBillPaid, parsePlanning } from "./planning.ts";
+import { registerHooks } from "node:module";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+registerHooks({ resolve: (specifier, context, next) => specifier.startsWith("@/") ? { shortCircuit: true, url: pathToFileURL(path.resolve(`${specifier.slice(2)}.ts`)).href } : next(specifier, context) });
+const { createBill, forecastSpending, getBudgetStatus, getDaysUntil, getMonthKey, getNextDueDate, markBillPaid, parsePlanning } = await import("./planning.ts");
 
 const bill = { id: "b", name: "Rent", amount: 100, category: "Bills", dueDay: 31 };
 
@@ -31,7 +36,7 @@ test("forecast needs enough days and never projects a finished period", () => {
 
 test("budget states and damaged saved data are handled", () => {
   assert.deepEqual([79, 80, 100, 101].map((spent) => getBudgetStatus(spent, 100).state), ["ok", "near", "near", "over"]);
-  assert.deepEqual(parsePlanning("not json"), { budgets: {}, goals: [], bills: [] });
+  assert.deepEqual(parsePlanning("not json"), { budgets: {}, goals: [], bills: [], receivables: [] });
   assert.deepEqual(parsePlanning('{"goals":5}').goals, []);
 });
 

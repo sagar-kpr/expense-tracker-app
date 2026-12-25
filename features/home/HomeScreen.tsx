@@ -13,8 +13,10 @@ import TransactionDetails from "@/features/transactions/TransactionDetails";
 import TransactionRow from "@/features/transactions/TransactionRow";
 import { useFinance } from "@/features/useFinance";
 import type { ExpenseRecord } from "@/repositories/expenseRepository";
+import { fromDateKey } from "@/services/business";
 import { formatPercent, getDailyBudget } from "@/services/financialMetrics";
 import { forecastSpending, getBudgetStatus, getDaysUntil, getNextDueDate } from "@/services/planning";
+import { addMoney } from "@/services/salaryMath";
 import { useAmountVisibilityStore } from "@/store/useAmountVisibilityStore";
 import { usePlanningStore } from "@/store/usePlanningStore";
 import { useTransactionSheet } from "@/store/useTransactionSheet";
@@ -34,7 +36,7 @@ export default function HomeScreen() {
   const openSheet = useTransactionSheet((state) => state.open);
   const [selected, setSelected] = useState<{ item: ExpenseRecord; remove: boolean } | null>(null);
   const finance = useFinance();
-  const { isSalary, available, expense, income, remaining, daysLeft, categories, items, period, usagePercent } = finance;
+  const { isSalary, spendingLimit, expense, income, remaining, daysLeft, categories, items, period, usagePercent } = finance;
 
   const hour = new Date().getHours();
   const greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
@@ -42,6 +44,8 @@ export default function HomeScreen() {
   const overspent = remaining < 0;
   const daily = getDailyBudget(remaining, daysLeft);
   const forecast = forecastSpending(expense, period.start, period.end);
+  const latePayments = isSalary ? [] : planning.receivables.filter((item) => getDaysUntil(fromDateKey(item.dueDate)) <= 0);
+  const owedTotal = planning.receivables.reduce((sum, item) => addMoney(sum, item.amount), 0);
   const nextBill = planning.bills
     .map((bill) => ({ bill, days: getDaysUntil(getNextDueDate(bill)) }))
     .sort((left, right) => left.days - right.days)[0];
@@ -59,12 +63,17 @@ export default function HomeScreen() {
   if (pendingCount > 0) {
     insights.push({ key: "pending", icon: "mail-unread", color: theme.warning, title: `${pendingCount} to review`, text: "Detected transactions are waiting.", onPress: () => router.push("/pending-transactions") });
   }
+  if (latePayments.length > 0) {
+    insights.push({ key: "owed", icon: "hourglass", color: theme.danger, title: latePayments.length === 1 ? `${latePayments[0].client} should have paid` : `${latePayments.length} payments are due`, text: mask(`${formatMoney(latePayments.reduce((sum, item) => addMoney(sum, item.amount), 0))} to collect`), onPress: () => router.push({ pathname: "/clients", params: { tab: "owed" } }) });
+  }
   if (tightBudget) {
     insights.push({ key: "budget", icon: "speedometer", color: tightBudget.state === "over" ? theme.danger : theme.warning, title: `${tightBudget.name} budget`, text: `${Math.round(tightBudget.ratio * 100)}% used`, onPress: () => router.push("/planner") });
   }
   if (forecast) {
-    const over = forecast.projected > available;
-    insights.push({ key: "forecast", icon: "trending-up", color: over ? theme.danger : theme.primary, title: over ? "Spending is running high" : "On track", text: mask(`At this pace you'll spend about ${formatMoney(forecast.projected)}.`), onPress: () => router.push("/analytics") });
+    // Without any income history there is nothing fair to compare with.
+    const known = spendingLimit > 0;
+    const over = known && forecast.projected > spendingLimit;
+    insights.push({ key: "forecast", icon: "trending-up", color: over ? theme.danger : theme.primary, title: over ? "Spending is running high" : known ? "On track" : "Spending forecast", text: mask(`At this pace you'll spend about ${formatMoney(forecast.projected)}.`), onPress: () => router.push("/analytics") });
   }
   if (nextBill && nextBill.days <= 7) {
     insights.push({ key: "bill", icon: "receipt", color: nextBill.days < 0 ? theme.danger : theme.primary, title: nextBill.bill.name, text: nextBill.days < 0 ? `Overdue by ${-nextBill.days} day${nextBill.days === -1 ? "" : "s"}` : nextBill.days === 0 ? "Due today" : `Due in ${nextBill.days} day${nextBill.days === 1 ? "" : "s"}`, onPress: () => router.push("/planner") });
@@ -100,7 +109,7 @@ export default function HomeScreen() {
             </View>
             <AnimatedMoney hidden={hidden} style={styles.balance} value={remaining} />
             <View style={styles.usage}>
-              <ProgressBar color={overspent ? "#FF9C93" : theme.accent} delay={200} label="Money used" progress={(usagePercent ?? 100) / 100} trackColor="rgba(255,255,255,0.18)" />
+              <ProgressBar color={overspent ? "#FF9C93" : theme.accent} delay={200} label="Money used" progress={(usagePercent ?? (isSalary ? 100 : 0)) / 100} trackColor="rgba(255,255,255,0.18)" />
               <View style={styles.between}>
                 <Text style={styles.heroMeta}>{hidden ? "Spent hidden" : `${formatMoney(expense)} spent`}</Text>
                 <Text style={styles.heroMeta}>{usagePercent === null ? "No income yet" : `${formatPercent(usagePercent)} used`}</Text>
@@ -134,6 +143,19 @@ export default function HomeScreen() {
             ))}
           </Card>
         </Reveal>
+
+        {!isSalary ? (
+          <Reveal index={2}>
+            <PressableScale accessibilityLabel="Open clients" onPress={() => router.push("/clients")} scaleTo={0.98} style={[styles.insight, { backgroundColor: theme.card, borderColor: theme.border }]}>
+              <IconTile color={theme.primary} icon="people" size={40} />
+              <View style={styles.flex}>
+                <Text style={[styles.insightTitle, { color: theme.text }]}>Clients</Text>
+                <Text style={[styles.insightText, { color: theme.subText }]}>{owedTotal > 0 ? mask(`${formatMoney(owedTotal)} still owed to you`) : "See who pays you, and note who owes you"}</Text>
+              </View>
+              <Ionicons color={theme.subText} name="chevron-forward" size={18} />
+            </PressableScale>
+          </Reveal>
+        ) : null}
 
         {insights.length > 0 ? (
           <View style={styles.insights}>

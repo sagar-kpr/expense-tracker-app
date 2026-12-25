@@ -205,10 +205,10 @@ function TransactionForm({ editing, onClosed }: { editing: ExpenseRecord | null;
         ) : null}
 
         <BottomSheetTextInput
-          accessibilityLabel="Note"
+          accessibilityLabel={type === "income" && !isSalary ? "Client name" : "Note"}
           maxLength={200}
           onChangeText={setDescription}
-          placeholder="Add a note (optional)"
+          placeholder={type === "income" && !isSalary ? "Who paid you?" : "Add a note (optional)"}
           placeholderTextColor={theme.subText}
           returnKeyType="done"
           style={[styles.note, { backgroundColor: theme.background, borderColor: theme.border, color: theme.text }]}

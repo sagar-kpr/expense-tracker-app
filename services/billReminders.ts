@@ -1,7 +1,7 @@
 import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
 
-import { getBillReminders, type Planning } from "@/services/planning";
+import { getPlanReminders, type Planning } from "@/services/planning";
 
 const CHANNEL_ID = "bill-reminders";
 let queue: Promise<void> = Promise.resolve();
@@ -11,7 +11,7 @@ export const remindersSupported = Platform.OS !== "web";
 export const requestReminderPermission = async () => {
   if (Platform.OS === "android") {
     // Android 13 shows its permission prompt only after a channel exists.
-    await Notifications.setNotificationChannelAsync(CHANNEL_ID, { name: "Bill reminders", importance: Notifications.AndroidImportance.HIGH });
+    await Notifications.setNotificationChannelAsync(CHANNEL_ID, { name: "Bills and payments", importance: Notifications.AndroidImportance.HIGH });
   }
 
   const current = await Notifications.getPermissionsAsync();
@@ -24,7 +24,7 @@ const replaceReminders = async (planning: Planning | null) => {
 
   await Promise.all(
     scheduled
-      .filter((item) => item.identifier.startsWith("bill:"))
+      .filter((item) => /^(?:bill|payment):/.test(item.identifier))
       .map((item) => Notifications.cancelScheduledNotificationAsync(item.identifier)),
   );
 
@@ -33,13 +33,13 @@ const replaceReminders = async (planning: Planning | null) => {
   }
 
   if (Platform.OS === "android") {
-    await Notifications.setNotificationChannelAsync(CHANNEL_ID, { name: "Bill reminders", importance: Notifications.AndroidImportance.HIGH });
+    await Notifications.setNotificationChannelAsync(CHANNEL_ID, { name: "Bills and payments", importance: Notifications.AndroidImportance.HIGH });
   }
 
-  for (const reminder of getBillReminders(planning.bills)) {
+  for (const reminder of getPlanReminders(planning)) {
     await Notifications.scheduleNotificationAsync({
       identifier: reminder.id,
-      content: { title: reminder.title, body: reminder.body, data: { screen: "planner" } },
+      content: { title: reminder.title, body: reminder.body, data: { screen: reminder.id.startsWith("payment:") ? "clients" : "planner" } },
       trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: reminder.date, channelId: CHANNEL_ID },
     });
   }

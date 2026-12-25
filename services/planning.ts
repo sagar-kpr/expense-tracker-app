@@ -1,3 +1,5 @@
+import { fromDateKey, type Receivable } from "@/services/business";
+
 export type Goal = { id: string; name: string; target: number; saved: number };
 export type Bill = {
   id: string;
@@ -8,9 +10,9 @@ export type Bill = {
   /** Latest month already paid, as YYYY-MM. */
   paidThrough?: string;
 };
-export type Planning = { budgets: Record<string, number>; goals: Goal[]; bills: Bill[]; billReminders?: boolean };
+export type Planning = { budgets: Record<string, number>; goals: Goal[]; bills: Bill[]; receivables: Receivable[]; billReminders?: boolean };
 
-export const emptyPlanning = (): Planning => ({ budgets: {}, goals: [], bills: [] });
+export const emptyPlanning = (): Planning => ({ budgets: {}, goals: [], bills: [], receivables: [] });
 
 const DAY_MS = 86_400_000;
 const startOfDay = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate());
@@ -74,6 +76,7 @@ export const parsePlanning = (value: unknown): Planning => {
       budgets: parsed?.budgets && typeof parsed.budgets === "object" ? parsed.budgets : {},
       goals: Array.isArray(parsed?.goals) ? parsed.goals : [],
       bills: Array.isArray(parsed?.bills) ? parsed.bills : [],
+      receivables: Array.isArray(parsed?.receivables) ? parsed.receivables : [],
       ...(parsed?.billReminders === true ? { billReminders: true } : {}),
     };
   } catch {
@@ -81,17 +84,17 @@ export const parsePlanning = (value: unknown): Planning => {
   }
 };
 
-export type BillReminder = { id: string; date: Date; title: string; body: string };
+export type PlanReminder = { id: string; date: Date; title: string; body: string };
 
 const REMINDER_HOUR = 9;
 /** iOS keeps at most 64 scheduled notifications for each app. */
 const MAX_REMINDERS = 60;
 
 /** Reminders for the day before and the due day, covering the next three due dates. */
-export const getBillReminders = (bills: Bill[], now = new Date()): BillReminder[] =>
+export const getBillReminders = (bills: Bill[], now = new Date()): PlanReminder[] =>
   bills
     .flatMap((bill) => {
-      const reminders: BillReminder[] = [];
+      const reminders: PlanReminder[] = [];
       let next = bill;
 
       for (let index = 0; index < 3; index += 1) {
@@ -116,3 +119,25 @@ export const getBillReminders = (bills: Bill[], now = new Date()): BillReminder[
     .filter((reminder) => reminder.date > now)
     .sort((left, right) => left.date.getTime() - right.date.getTime())
     .slice(0, MAX_REMINDERS);
+
+/** Reminders on the due day, and once more three days later if it is still unpaid. */
+const getPaymentReminders = (receivables: Receivable[], now: Date): PlanReminder[] =>
+  receivables.flatMap((item) => {
+    const due = fromDateKey(item.dueDate);
+
+    return [0, 3]
+      .map((daysLate) => ({
+        id: `payment:${item.id}:${daysLate}`,
+        date: new Date(due.getFullYear(), due.getMonth(), due.getDate() + daysLate, REMINDER_HOUR),
+        title: daysLate ? `${item.client} is ${daysLate} days late` : `${item.client} should pay you today`,
+        body: "Open Clients to record the payment.",
+      }))
+      .filter((reminder) => reminder.date > now);
+  });
+
+export const getPlanReminders = (planning: Planning, now = new Date()): PlanReminder[] =>
+  planning.billReminders
+    ? [...getBillReminders(planning.bills, now), ...getPaymentReminders(planning.receivables, now)]
+        .sort((left, right) => left.date.getTime() - right.date.getTime())
+        .slice(0, MAX_REMINDERS)
+    : [];

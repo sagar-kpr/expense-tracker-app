@@ -5,6 +5,7 @@ import { useAuth } from "@/context/AuthContext";
 import { useExpense } from "@/context/ExpenseContext";
 import { useSalary } from "@/context/SalaryContext";
 import type { ExpenseRecord } from "@/repositories/expenseRepository";
+import { getExpectedIncome } from "@/services/business";
 import { getBudgetMetrics, getTransactionTotals } from "@/services/financialMetrics";
 import { addMoney } from "@/services/salaryMath";
 import { getDayIndex, upToDay } from "@/services/trends";
@@ -120,9 +121,12 @@ export function useFinance(offset = 0) {
   }, [grouped, index, isSalary, period, salary]);
 
   const history = useMemo(
-    () => periods.map((item, position) => ({ period: item, expense: getTransactionTotals(grouped[position]).expense })),
+    () => periods.map((item, position) => { const { income, expense } = getTransactionTotals(grouped[position]); return { period: item, income, expense }; }),
     [grouped, periods],
   );
+
+  // Salary accounts know their money up front; businesses are judged on usual income.
+  const spendingLimit = isSalary ? data.available : getExpectedIncome(data.income, history.slice(0, index).map((item) => item.income));
 
   // While a period is running, compare with the same point in the one before it.
   const previousItems = useMemo(() => {
@@ -137,6 +141,7 @@ export function useFinance(offset = 0) {
     arrivalStatus,
     grouped,
     previousItems,
+    spendingLimit,
     previousPeriod: index > 0 ? periods[index - 1] : null,
     history,
     index,

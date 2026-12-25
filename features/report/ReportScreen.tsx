@@ -9,6 +9,7 @@ import { useTheme } from "@/context/ThemeContext";
 import { buildReportHtml, getHighlights, type ReportData } from "@/features/report/reportHtml";
 import { useFinance } from "@/features/useFinance";
 import { getTransactionTitle } from "@/services/transactionTitle";
+import { getClientTotals } from "@/services/business";
 import { sharePdf } from "@/services/shareDocument";
 import { getCategoryChanges, getPeriodDays, getRunningTotals } from "@/services/trends";
 import { Button, Card, Chip, Donut, EmptyState, HeroCard, Reveal, Screen, SectionHeader } from "@/ui";
@@ -58,6 +59,7 @@ export default function ReportScreen() {
     baseSalary: finance.baseSalary,
     extraFunds: finance.extraFunds,
     categories: finance.categories.map((item) => ({ name: item.key, amount: item.value, share: item.share, color: item.meta.color })),
+    clients: isSalary ? [] : getClientTotals(items).slice(0, 10),
     changes: finance.previousItems?.length ? getCategoryChanges(items, finance.previousItems) : [],
     daily: running.map((value, position) => Math.max(value - (running[position - 1] || 0), 0)),
     startDate: period.start,
@@ -99,7 +101,7 @@ export default function ReportScreen() {
             <View style={styles.facts}>
               {showIncome ? <Fact label={isSalary ? "Available" : "Income"}><MoneyText style={styles.heroValue} value={data.available} /></Fact> : null}
               {showIncome ? (
-                <Fact label={data.remaining < 0 ? "Over by" : "Left"}><MoneyText style={styles.heroValue} value={Math.abs(data.remaining)} /></Fact>
+                <Fact label={isSalary ? (data.remaining < 0 ? "Over by" : "Left") : data.remaining < 0 ? "Loss" : "Profit"}><MoneyText style={styles.heroValue} value={Math.abs(data.remaining)} /></Fact>
               ) : (
                 <Fact label="Payments"><Text style={styles.heroValue}>{finance.expenseCount}</Text></Fact>
               )}

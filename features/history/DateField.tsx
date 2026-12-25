@@ -7,7 +7,7 @@ import { Button } from "@/ui";
 
 const toInput = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 
-export default function DateField({ label, value, onChange }: { label: string; value: Date; onChange: (date: Date) => void }) {
+export default function DateField({ label, value, onChange, allowFuture = false }: { label: string; value: Date; allowFuture?: boolean; onChange: (date: Date) => void }) {
   const { theme, dark } = useTheme();
   const [open, setOpen] = useState(false);
 
@@ -17,7 +17,7 @@ export default function DateField({ label, value, onChange }: { label: string; v
       {Platform.OS === "web" ? (
         createElement("input", {
           "aria-label": label,
-          max: toInput(new Date()),
+          max: allowFuture ? undefined : toInput(new Date()),
           onChange: (event: { target: { value: string } }) => {
             const [year, month, day] = event.target.value.split("-").map(Number);
             if (year && month && day) onChange(new Date(year, month - 1, day));
@@ -32,7 +32,7 @@ export default function DateField({ label, value, onChange }: { label: string; v
           {open ? (
             <DateTimePicker
               display={Platform.OS === "ios" ? "inline" : "default"}
-              maximumDate={new Date()}
+              maximumDate={allowFuture ? undefined : new Date()}
               mode="date"
               onChange={(event, date) => {
                 if (Platform.OS === "android") setOpen(false);

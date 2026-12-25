@@ -120,7 +120,10 @@ export default function ProfileScreen() {
                 <SettingRow icon="calendar-outline" label="Salary day" onPress={() => setPickingDay(true)} value={`Day ${userData?.salaryDate || 1} of the month`} />
               </>
             ) : (
-              <SettingRow icon="briefcase-outline" label="Business name" onPress={() => edit("businessName")} value={userData?.businessName || "Not set"} />
+              <>
+                <SettingRow icon="briefcase-outline" label="Business name" onPress={() => edit("businessName")} value={userData?.businessName || "Not set"} />
+                <SettingRow icon="people-outline" label="Clients and money owed" onPress={() => router.push("/clients")} />
+              </>
             )}
             <SettingRow icon="flag-outline" label="Budgets, goals and bills" onPress={() => router.push("/planner")} />
             <SettingRow icon="document-text-outline" label="Monthly report" onPress={() => router.push("/report")} value="Share a PDF of any month" />

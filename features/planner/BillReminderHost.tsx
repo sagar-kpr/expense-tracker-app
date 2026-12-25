@@ -36,10 +36,11 @@ export default function BillReminderHost({ ready }: { ready: boolean }) {
   }, []);
 
   useEffect(() => {
-    if (!ready || !userId || response?.notification.request.content.data?.screen !== "planner") return;
+    const screen = response?.notification.request.content.data?.screen;
+    if (!ready || !userId || (screen !== "planner" && screen !== "clients")) return;
 
     Notifications.clearLastNotificationResponse();
-    router.push("/planner");
+    router.push(screen === "clients" ? { pathname: "/clients", params: { tab: "owed" } } : "/planner");
   }, [ready, response, router, userId]);
 
   return null;

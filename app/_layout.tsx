@@ -37,7 +37,7 @@ SplashScreen.setOptions({
   fade: true,
 });
 
-const allowedStandaloneScreens = ["privacy", "pending-transactions", "planner", "category", "report"];
+const allowedStandaloneScreens = ["privacy", "pending-transactions", "planner", "category", "report", "clients"];
 
 function RootNavigator() {
   const { theme, dark } = useTheme();
