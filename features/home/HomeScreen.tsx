@@ -1,21 +1,24 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 
 import AppUpdateCard from "@/components/AppUpdateCard";
 import MoneyText from "@/components/MoneyText";
 import { useAuth } from "@/context/AuthContext";
+import { useExpense } from "@/context/ExpenseContext";
 import { usePendingTransactions } from "@/context/PendingTransactionContext";
 import { useTheme } from "@/context/ThemeContext";
 import SalaryCheckIn from "@/features/home/SalaryCheckIn";
+import UpcomingCards, { getNextCards } from "@/features/subscriptions/UpcomingCards";
 import TransactionDetails from "@/features/transactions/TransactionDetails";
 import TransactionRow from "@/features/transactions/TransactionRow";
 import { useFinance } from "@/features/useFinance";
 import type { ExpenseRecord } from "@/repositories/expenseRepository";
 import { fromDateKey } from "@/services/business";
 import { formatPercent, getDailyBudget } from "@/services/financialMetrics";
-import { forecastSpending, getBudgetStatus, getDaysUntil, getNextDueDate } from "@/services/planning";
+import { forecastSpending, getDaysUntil, getMonthlyCost, getUpcoming } from "@/services/planning";
+import { findRecurring } from "@/services/recurring";
 import { addMoney } from "@/services/salaryMath";
 import { useAmountVisibilityStore } from "@/store/useAmountVisibilityStore";
 import { usePlanningStore } from "@/store/usePlanningStore";
@@ -32,7 +35,8 @@ export default function HomeScreen() {
   const { userData } = useAuth();
   const { pendingCount } = usePendingTransactions();
   const { hidden, toggle } = useAmountVisibilityStore();
-  const planning = usePlanningStore((state) => state.planning);
+  const { loaded: planningLoaded, planning } = usePlanningStore();
+  const { expenses } = useExpense();
   const openSheet = useTransactionSheet((state) => state.open);
   const [selected, setSelected] = useState<{ item: ExpenseRecord; remove: boolean } | null>(null);
   const finance = useFinance();
@@ -46,16 +50,10 @@ export default function HomeScreen() {
   const forecast = forecastSpending(expense, period.start, period.end);
   const latePayments = isSalary ? [] : planning.receivables.filter((item) => getDaysUntil(fromDateKey(item.dueDate)) <= 0);
   const owedTotal = planning.receivables.reduce((sum, item) => addMoney(sum, item.amount), 0);
-  const nextBill = planning.bills
-    .map((bill) => ({ bill, days: getDaysUntil(getNextDueDate(bill)) }))
-    .sort((left, right) => left.days - right.days)[0];
-  const tightBudget = Object.entries(planning.budgets)
-    .map(([name, limit]) => {
-      const spent = categories.find((item) => item.key === name)?.value || 0;
-      return { name, ...getBudgetStatus(spent, limit) };
-    })
-    .filter((item) => item.state !== "ok")
-    .sort((left, right) => right.ratio - left.ratio)[0];
+  const upcoming = getUpcoming(planning.bills);
+  const nextBill = upcoming[0];
+  const nextCards = getNextCards(upcoming);
+  const found = useMemo(() => (planningLoaded ? findRecurring(expenses, planning).length : 0), [expenses, planning, planningLoaded]);
 
   const insights: { key: string; icon: IconName; color: string; title: string; text: string; onPress: () => void }[] = [];
   const mask = (text: string) => (hidden ? "Show amounts to see the details." : text);
@@ -66,17 +64,15 @@ export default function HomeScreen() {
   if (latePayments.length > 0) {
     insights.push({ key: "owed", icon: "hourglass", color: theme.danger, title: latePayments.length === 1 ? `${latePayments[0].client} should have paid` : `${latePayments.length} payments are due`, text: mask(`${formatMoney(latePayments.reduce((sum, item) => addMoney(sum, item.amount), 0))} to collect`), onPress: () => router.push({ pathname: "/clients", params: { tab: "owed" } }) });
   }
-  if (tightBudget) {
-    insights.push({ key: "budget", icon: "speedometer", color: tightBudget.state === "over" ? theme.danger : theme.warning, title: `${tightBudget.name} budget`, text: `${Math.round(tightBudget.ratio * 100)}% used`, onPress: () => router.push("/planner") });
-  }
   if (forecast) {
     // Without any income history there is nothing fair to compare with.
     const known = spendingLimit > 0;
     const over = known && forecast.projected > spendingLimit;
     insights.push({ key: "forecast", icon: "trending-up", color: over ? theme.danger : theme.primary, title: over ? "Spending is running high" : known ? "On track" : "Spending forecast", text: mask(`At this pace you'll spend about ${formatMoney(forecast.projected)}.`), onPress: () => router.push("/analytics") });
   }
-  if (nextBill && nextBill.days <= 7) {
-    insights.push({ key: "bill", icon: "receipt", color: nextBill.days < 0 ? theme.danger : theme.primary, title: nextBill.bill.name, text: nextBill.days < 0 ? `Overdue by ${-nextBill.days} day${nextBill.days === -1 ? "" : "s"}` : nextBill.days === 0 ? "Due today" : `Due in ${nextBill.days} day${nextBill.days === 1 ? "" : "s"}`, onPress: () => router.push("/planner") });
+  // Later ones already show in the card below.
+  if (nextBill && nextBill.days <= 0) {
+    insights.push({ key: "bill", icon: "receipt", color: nextBill.days < 0 ? theme.danger : theme.primary, title: nextBill.bill.name, text: nextBill.days < 0 ? `Overdue by ${-nextBill.days} day${nextBill.days === -1 ? "" : "s"}` : "Due today", onPress: () => router.push("/planner") });
   }
 
   const facts = isSalary
@@ -175,16 +171,25 @@ export default function HomeScreen() {
         ) : null}
 
         <Reveal index={4}>
-          <SectionHeader action="Open" onPress={() => router.push("/planner")} title="Your plan" />
-          <PressableScale accessibilityLabel="Open budgets, goals and bills" onPress={() => router.push("/planner")} style={[styles.plan, { backgroundColor: theme.card, borderColor: theme.border }]}>
-            {([["speedometer-outline", Object.keys(planning.budgets).length, "budget"], ["flag-outline", planning.goals.length, "goal"], ["calendar-outline", planning.bills.length, "bill"]] as const).map(([icon, count, label]) => (
-              <View key={label} style={styles.planItem}>
-                <Ionicons color={theme.primary} name={icon} size={22} />
-                <Text style={[styles.planCount, { color: theme.text }]}>{count}</Text>
-                <Text style={[styles.planLabel, { color: theme.subText }]}>{count === 1 ? label : `${label}s`}</Text>
-              </View>
-            ))}
-          </PressableScale>
+          <SectionHeader action="Open" onPress={() => router.push("/planner")} title="Subscriptions & loans" />
+          <View style={styles.insights}>
+            {upcoming.length > 0 ? (
+              <>
+                {nextCards.length > 0 ? <UpcomingCards hidden={hidden} items={nextCards} /> : null}
+                <Text style={[styles.planTotal, { color: theme.subText }]}><Text style={{ color: theme.text, fontWeight: "800" }}>{hidden ? "₹ ••••" : formatMoney(getMonthlyCost(planning.bills))}</Text> every month · {upcoming.length} payment{upcoming.length === 1 ? "" : "s"}</Text>
+              </>
+            ) : null}
+            {upcoming.length === 0 || found > 0 ? (
+              <PressableScale onPress={() => router.push("/planner")} scaleTo={0.98} style={[styles.insight, { backgroundColor: theme.card, borderColor: theme.border }]}>
+                <IconTile color={theme.primary} icon={found > 0 ? "sparkles" : "repeat"} size={40} />
+                <View style={styles.flex}>
+                  <Text style={[styles.insightTitle, { color: theme.text }]}>{found > 0 ? `${found} found in your payments` : "Track what repeats"}</Text>
+                  <Text style={[styles.insightText, { color: theme.subText }]}>{found > 0 ? "Check if they are subscriptions or loans" : "Add Netflix, a home loan or any EMI"}</Text>
+                </View>
+                <Ionicons color={theme.subText} name="chevron-forward" size={18} />
+              </PressableScale>
+            ) : null}
+          </View>
         </Reveal>
 
         {categories.length > 0 ? (
@@ -246,10 +251,7 @@ const styles = StyleSheet.create({
   insight: { alignItems: "center", borderRadius: 20, borderWidth: 1, flexDirection: "row", gap: 13, padding: 14 },
   insightTitle: { fontSize: 15, fontWeight: "800" },
   insightText: { fontSize: 13, lineHeight: 19, marginTop: 2 },
-  plan: { borderRadius: 24, borderWidth: 1, flexDirection: "row", padding: 18 },
-  planItem: { alignItems: "center", flex: 1, gap: 3 },
-  planCount: { fontSize: 20, fontVariant: ["tabular-nums"], fontWeight: "800", marginTop: 4 },
-  planLabel: { fontSize: 13, fontWeight: "600" },
+  planTotal: { fontSize: 14, fontVariant: ["tabular-nums"], fontWeight: "600", lineHeight: 20, paddingVertical: 2, textAlign: "center" },
   categories: { gap: 18 },
   category: { gap: 9 },
   categoryName: { fontSize: 15, fontWeight: "700" },

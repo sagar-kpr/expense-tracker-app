@@ -15,8 +15,10 @@ import { useTheme } from "@/context/ThemeContext";
 import NotificationAccessCard from "@/features/review/NotificationAccessCard";
 import ReviewDetails from "@/features/review/ReviewDetails";
 import { getTransactionTotals } from "@/services/financialMetrics";
+import { getListedCategory } from "@/services/recurring";
 import { getTransactionTitle, learnCategories, suggestCategory } from "@/services/transactionTitle";
 import { useCelebration } from "@/store/useCelebration";
+import { usePlanningStore } from "@/store/usePlanningStore";
 import { Button, Card, EmptyState, IconButton, IconTile, Segmented, Sheet } from "@/ui";
 import { formatRelativeDay, toDate } from "@/utils/dates";
 import { formatMoney } from "@/utils/money";
@@ -61,11 +63,12 @@ export default function ReviewScreen() {
   const layout = useScreenLayout();
   const { approvePendingTransactions, ignorePendingTransactions, loading, pendingTransactions: waiting, refreshPendingTransactions, restorePendingTransactions } = usePendingTransactions();
   const { expenses } = useExpense();
-  // Suggests the category used before for the same shop or person.
+  const bills = usePlanningStore((state) => state.planning.bills);
+  // Listed subscriptions and loans first, then the category used before for the same shop or person.
   const pendingTransactions = useMemo(() => {
     const learned = learnCategories(expenses);
-    return waiting.map((item) => ({ ...item, category: suggestCategory(item, learned) }));
-  }, [expenses, waiting]);
+    return waiting.map((item) => ({ ...item, category: getListedCategory(item, bills) ?? suggestCategory(item, learned) }));
+  }, [bills, expenses, waiting]);
   const celebrate = useCelebration((state) => state.show);
   const [filter, setFilter] = useState<Filter>("all");
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());

@@ -10,11 +10,9 @@ import TransactionRow from "@/features/transactions/TransactionRow";
 import { useFinance } from "@/features/useFinance";
 import type { ExpenseRecord } from "@/repositories/expenseRepository";
 import { getTransactionTotals } from "@/services/financialMetrics";
-import { getBudgetStatus } from "@/services/planning";
 import { onlySpending } from "@/services/trends";
 import { useAmountVisibilityStore } from "@/store/useAmountVisibilityStore";
-import { usePlanningStore } from "@/store/usePlanningStore";
-import { AnimatedMoney, BarChart, Button, Card, EmptyState, IconButton, IconTile, ProgressBar, Reveal, Screen, SectionHeader } from "@/ui";
+import { AnimatedMoney, BarChart, Card, EmptyState, IconButton, IconTile, Reveal, Screen, SectionHeader } from "@/ui";
 import { formatMoney } from "@/utils/money";
 
 const VISIBLE_ROWS = 40;
@@ -25,7 +23,6 @@ export default function CategoryScreen() {
   const name = params.name || "Other";
   const { theme } = useTheme();
   const { hidden, toggle } = useAmountVisibilityStore();
-  const budget = usePlanningStore((state) => state.planning.budgets[name]);
   const { grouped, index, isSalary, period, periods, previousItems } = useFinance(Math.max(Number(params.offset) || 0, 0));
   const [selected, setSelected] = useState<{ item: ExpenseRecord; remove: boolean } | null>(null);
   const inCategory = (items: ExpenseRecord[]) => onlySpending(items).filter((item) => (item.category || "Other") === name);
@@ -39,8 +36,6 @@ export default function CategoryScreen() {
     value: getTransactionTotals(inCategory(grouped[periods.length - visible.length + position])).expense,
     highlighted: item.key === period.key,
   }));
-  const status = budget ? getBudgetStatus(spent, budget) : null;
-  const budgetColor = status?.state === "over" ? theme.danger : status?.state === "near" ? theme.warning : theme.primary;
   const meta = getCategoryMeta(name);
 
   return (
@@ -73,23 +68,6 @@ export default function CategoryScreen() {
           </Card>
         </Reveal>
 
-        {period.current ? (
-          <Reveal index={1}>
-            <SectionHeader action={budget ? "Edit" : undefined} onPress={() => router.push("/planner")} title="Budget" />
-            {status && budget ? (
-              <Card style={styles.budget}>
-                <View style={styles.between}>
-                  <Text style={[styles.body, { color: theme.text }]}>{hidden ? "₹ ••••" : `${formatMoney(Math.abs(budget - spent))} ${spent > budget ? "over" : "left"}`}</Text>
-                  <Text style={[styles.body, { color: budgetColor }]}>{Math.round(status.ratio * 100)}%</Text>
-                </View>
-                <ProgressBar color={budgetColor} label={`${name} budget used`} progress={status.ratio} trackColor={theme.elevated} />
-              </Card>
-            ) : (
-              <Button icon="speedometer-outline" label="Set a budget" onPress={() => router.push("/planner")} tone="soft" />
-            )}
-          </Reveal>
-        ) : null}
-
         {trend.length > 1 ? (
           <Reveal index={2}>
             <SectionHeader title={isSalary ? "By cycle" : "By month"} />
@@ -114,13 +92,11 @@ export default function CategoryScreen() {
 const styles = StyleSheet.create({
   flex: { flex: 1, minWidth: 0 },
   row: { alignItems: "center", flexDirection: "row", gap: 16 },
-  between: { flexDirection: "row", justifyContent: "space-between" },
   summary: { gap: 16 },
   label: { fontSize: 13, fontWeight: "600" },
   total: { fontSize: 32, fontWeight: "800", letterSpacing: -1 },
-  body: { fontSize: 15, fontVariant: ["tabular-nums"], fontWeight: "700", lineHeight: 22 },
   facts: { borderTopWidth: 1, flexDirection: "row", gap: 16, paddingTop: 16 },
+  body: { fontSize: 15, fontVariant: ["tabular-nums"], fontWeight: "700", lineHeight: 22 },
   fact: { fontSize: 18, fontVariant: ["tabular-nums"], fontWeight: "800", marginTop: 4 },
-  budget: { gap: 14 },
   list: { paddingVertical: 8 },
 });

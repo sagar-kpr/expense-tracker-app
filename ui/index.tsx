@@ -19,6 +19,7 @@ export { default as PressableScale } from "@/ui/PressableScale";
 export { default as LineChart } from "@/ui/LineChart";
 export { default as ProgressBar } from "@/ui/ProgressBar";
 export { default as Segmented } from "@/ui/Segmented";
+export { default as StackedBars } from "@/ui/StackedBars";
 export { default as Sheet } from "@/ui/Sheet";
 export { default as SuccessMark } from "@/ui/SuccessMark";
 export { ShrinkOnScroll } from "@/ui/scroll";

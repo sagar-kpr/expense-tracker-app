@@ -1,5 +1,17 @@
 import { addMoney } from "@/services/salaryMath";
 
+const OWN_SLICE = ["Subscriptions", "Loans"];
+
+/** The categories shown on their own in a chart. Subscriptions and loans always are, then the biggest. */
+export const pickSlices = <T extends { key: string }>(categories: T[], count: number) => {
+  // A group of one would only hide its name.
+  if (categories.length <= count + 1) return categories;
+  const own = categories.filter((item) => OWN_SLICE.includes(item.key));
+  const others = categories.filter((item) => !OWN_SLICE.includes(item.key)).slice(0, Math.max(count - own.length, 0));
+
+  return categories.filter((item) => own.includes(item) || others.includes(item));
+};
+
 export type DatedAmount = { amount?: number | string | null; category?: string; createdAt?: unknown; type?: string };
 
 const DAY_MS = 86_400_000;

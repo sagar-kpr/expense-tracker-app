@@ -68,10 +68,10 @@ function SwipeableRow({ item, onDelete, children }: { item: ExpenseRecord; onDel
   );
 }
 
-type Props = { item: ExpenseRecord; hidden?: boolean; showDate?: boolean; onPress: (item: ExpenseRecord) => void; onDelete: (item: ExpenseRecord) => void };
+type Props = { item: ExpenseRecord; title?: string; hidden?: boolean; showDate?: boolean; onPress: (item: ExpenseRecord) => void; onDelete: (item: ExpenseRecord) => void };
 
 /** Swipe left for Edit and Delete on phones. Tapping the row offers the same actions everywhere. */
-function TransactionRow({ item, hidden, showDate = true, onPress, onDelete }: Props) {
+function TransactionRow({ item, title, hidden, showDate = true, onPress, onDelete }: Props) {
   const { theme } = useTheme();
   const income = item.type === "income";
   const category = item.category || "Other";
@@ -82,7 +82,7 @@ function TransactionRow({ item, hidden, showDate = true, onPress, onDelete }: Pr
     <Pressable accessibilityHint="Opens transaction details" accessibilityRole="button" onPress={() => { if (canPress()) onPress(item); }} style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
       <IconTile color={meta.color} icon={meta.icon} />
       <View style={styles.text}>
-        <Text numberOfLines={1} style={[styles.title, { color: theme.text }]}>{getTransactionTitle(item.description, category)}</Text>
+        <Text numberOfLines={1} style={[styles.title, { color: theme.text }]}>{title || getTransactionTitle(item.description, category)}</Text>
         <Text numberOfLines={1} style={[styles.meta, { color: theme.subText }]}>{category} · {time}</Text>
       </View>
       <Text adjustsFontSizeToFit numberOfLines={1} style={[styles.amount, { color: income ? theme.primary : theme.text }]}>

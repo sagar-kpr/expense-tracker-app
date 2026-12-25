@@ -277,3 +277,18 @@ test("bulk delete removes only the chosen reviews of this account", async () => 
   assert.deepEqual((await listPendingTransactions("A")).map((item) => item.id), ["three"]);
   assert.equal((await listPendingTransactions("B")).length, 1);
 });
+
+test("moving categories changes nothing else, even in a finished cycle or another account", async () => {
+  const { changeCategories } = await import("../services/recategorize.ts");
+  const old = { ...transaction("old", 199.5, new Date(2026, 5, 3)), description: "Netflix", category: "Other", source: "web-api" };
+  await upsertExpense("A", old);
+  await upsertExpense("A", { ...transaction("keep", 50, new Date(2026, 5, 4)), category: "Food" });
+  await upsertExpense("B", old);
+  assert.equal(await changeCategories("A", new Map([["old", "Subscriptions"], ["missing", "Loans"]])), 1);
+  const [moved] = (await listExpenses("A")).filter((item) => item.id === "old");
+  for (const field of ["amount", "createdAt", "description", "source", "type"]) assert.equal(moved[field], old[field], field);
+  assert.equal(moved.category, "Subscriptions");
+  assert.equal((await listExpenses("A")).find((item) => item.id === "keep").category, "Food");
+  assert.equal((await listExpenses("B")).find((item) => item.id === "old").category, "Other");
+  assert.equal((await listExpenses("A")).some((item) => item.id === "missing"), false);
+});

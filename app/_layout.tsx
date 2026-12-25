@@ -24,6 +24,8 @@ import { PendingTransactionProvider } from "@/context/PendingTransactionContext"
 import { SalaryProvider } from "@/context/SalaryContext";
 import { ThemeProvider, useTheme } from "@/context/ThemeContext";
 import BillReminderHost from "@/features/planner/BillReminderHost";
+import AutoApprove from "@/features/subscriptions/AutoApprove";
+import PaidSync from "@/features/subscriptions/PaidSync";
 import TransactionSheet from "@/features/transactions/TransactionSheet";
 import Intro from "@/features/intro/Intro";
 import { useIntro } from "@/store/useIntro";
@@ -37,7 +39,7 @@ SplashScreen.setOptions({
   fade: true,
 });
 
-const allowedStandaloneScreens = ["privacy", "pending-transactions", "planner", "category", "report", "clients"];
+const allowedStandaloneScreens = ["privacy", "pending-transactions", "planner", "subscription", "category", "report", "clients"];
 
 function RootNavigator() {
   const { theme, dark } = useTheme();
@@ -126,6 +128,8 @@ function RootNavigator() {
       }}
     />
     {user && userData?.onboarding ? <TransactionSheet /> : null}
+    {user ? <PaidSync /> : null}
+    {user && userData?.onboarding ? <AutoApprove /> : null}
     {Platform.OS !== "web" ? <BillReminderHost ready={!loading} /> : null}
     <CelebrationHost />
     <Intro ready={!loading} revealColor={!loading && !user ? null : theme.background} />

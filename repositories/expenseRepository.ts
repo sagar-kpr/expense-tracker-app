@@ -29,6 +29,17 @@ export type ExpenseRecord = {
   source?: string;
 };
 
+/** It has no column of its own, so it is read from the full copy. */
+const readSource = (payload: unknown): Pick<ExpenseRecord, "source"> => {
+  try {
+    const source = JSON.parse(String(payload))?.source;
+
+    return typeof source === "string" ? { source } : {};
+  } catch {
+    return {};
+  }
+};
+
 const mapLocalExpense = (row: any): ExpenseRecord => ({
   id: row.id,
   userId: row.userId,
@@ -38,6 +49,7 @@ const mapLocalExpense = (row: any): ExpenseRecord => ({
   type: (row.type || "expense") as "income" | "expense",
   createdAt: row.createdAt,
   updatedAt: Number(row.updatedAt || 0),
+  ...readSource(row.payload),
 });
 
 export const listExpenses = async (userId: string) => {

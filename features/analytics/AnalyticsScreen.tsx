@@ -7,12 +7,14 @@ import Animated, { FadeIn } from "react-native-reanimated";
 import MoneyText from "@/components/MoneyText";
 import { useTheme } from "@/context/ThemeContext";
 import CategoryDonut, { type CategorySlice } from "@/features/analytics/CategoryDonut";
+import RecurringSection from "@/features/analytics/RecurringSection";
 import { useFinance } from "@/features/useFinance";
 import { getClientTotals } from "@/services/business";
 import { formatPercent, getBusinessMetrics, getChangePercent } from "@/services/financialMetrics";
-import { forecastSpending } from "@/services/planning";
-import { getCategoryChanges, getDayIndex, getPeriodDays, getRunningTotals } from "@/services/trends";
+import { forecastSpending, isActive } from "@/services/planning";
+import { getCategoryChanges, getDayIndex, getPeriodDays, getRunningTotals, pickSlices } from "@/services/trends";
 import { useAmountVisibilityStore } from "@/store/useAmountVisibilityStore";
+import { usePlanningStore } from "@/store/usePlanningStore";
 import { BarChart, Button, Card, Chip, EmptyState, IconButton, IconTile, LineChart, PairedBars, PressableScale, ProgressBar, Reveal, Screen, SectionHeader } from "@/ui";
 import { toDate } from "@/utils/dates";
 import { formatMoney } from "@/utils/money";
@@ -29,8 +31,9 @@ export default function AnalyticsScreen() {
   const { available, categories, expense, history, income, index, isSalary, items, period, periods, previousExpense, previousItems, previousPeriod, remaining, spendingLimit } = finance;
   const change = previousExpense === null ? null : getChangePercent(expense, previousExpense);
   const forecast = period.current ? forecastSpending(expense, period.start, period.end) : null;
-  const top = categories.slice(0, 5);
-  const rest = categories.slice(5).reduce((sum, item) => sum + item.value, 0);
+  const hasRecurring = usePlanningStore((state) => state.planning.bills.some((bill) => bill.kind && isActive(bill)));
+  const top = pickSlices(categories, 5);
+  const rest = categories.filter((item) => !top.includes(item)).reduce((sum, item) => sum + item.value, 0);
   const slices: CategorySlice[] = [
     ...top.map((item) => ({ key: item.key, label: item.key, icon: item.meta.icon, value: item.value, color: item.meta.color })),
     ...(rest > 0 ? [{ key: "rest", label: "Everything else", icon: "grid" as const, value: rest, color: theme.subText }] : []),
@@ -103,6 +106,8 @@ export default function AnalyticsScreen() {
             </Card>
           </Reveal>
         </View>
+
+        {hasRecurring ? <Reveal index={3}><RecurringSection grouped={finance.grouped} hidden={hidden} history={history} selectedKey={period.key} /></Reveal> : null}
 
         {!isSalary && history.some((item) => item.income > 0 || item.expense > 0) ? (
           <Reveal index={3}>

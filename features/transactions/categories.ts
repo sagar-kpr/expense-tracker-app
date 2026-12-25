@@ -1,4 +1,4 @@
-export const EXPENSE_CATEGORIES = ["Food", "Travel", "Bills", "Shopping", "Health", "Other"];
+export const EXPENSE_CATEGORIES = ["Food", "Travel", "Bills", "Shopping", "Health", "Subscriptions", "Loans", "Other"];
 const BUSINESS_INCOME = ["Freelance", "Client", "Business", "Cash", "Commission", "Other"];
 const SALARY_INCOME = ["Additional Funds", "Bonus", "Refund", "Cash", "Transfer", "Other"];
 
