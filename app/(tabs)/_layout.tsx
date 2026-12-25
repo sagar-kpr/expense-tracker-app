@@ -1,31 +1,25 @@
 import { Tabs } from "expo-router";
+import { View } from "react-native";
 
-import { useRef } from "react";
-import { SalaryProvider } from "@/context/SalaryContext";
-import {
-  ExpenseProvider,
-  useExpense,
-} from "../../context/ExpenseContext";
-import { usePendingTransactions } from "@/context/PendingTransactionContext";
-
-import BottomSheet from "@gorhom/bottom-sheet";
-
-import BottomNavbar from "../../components/BottomNavbar";
-
-import ExpenseModal from "../../components/ExpenseModal";
+import BottomNavbar from "@/components/BottomNavbar";
 import ScreenSkeleton from "@/components/ScreenSkeleton";
-function TabShell() {
-  const bottomSheetRef = useRef<BottomSheet>(null);
-  const {
-    addExpense,
-    addExpenseWithFunds,
-    loading: expensesLoading,
-  } = useExpense();
-  const { loading: pendingLoading } = usePendingTransactions();
+import { useExpense } from "@/context/ExpenseContext";
+import { usePendingTransactions } from "@/context/PendingTransactionContext";
+import { useTheme } from "@/context/ThemeContext";
+import { useIntro } from "@/store/useIntro";
+import { useTransactionSheet } from "@/store/useTransactionSheet";
 
-  const openModal = () => {
-    bottomSheetRef.current?.expand();
-  };
+export default function TabLayout() {
+  const { theme } = useTheme();
+  const { loading: expensesLoading } = useExpense();
+  const { loading: pendingLoading } = usePendingTransactions();
+  const introDone = useIntro((state) => state.done);
+  const openSheet = useTransactionSheet((state) => state.open);
+
+  // Mounted when the intro clears, so the entrance animation is visible.
+  if (!introDone) {
+    return <View style={{ backgroundColor: theme.background, flex: 1 }} />;
+  }
 
   if (expensesLoading || pendingLoading) {
     return <ScreenSkeleton variant="dashboard" />;
@@ -34,62 +28,15 @@ function TabShell() {
   return (
     <>
       <Tabs
-        tabBar={(props) => <BottomNavbar {...props} openModal={openModal} />}
-        screenOptions={{
-          headerShown: false,
-        }}
+        screenOptions={{ animation: "shift", headerShown: false, sceneStyle: { backgroundColor: theme.background } }}
+        tabBar={(props) => <BottomNavbar {...props} openModal={() => openSheet()} />}
       >
-        <Tabs.Screen
-          name="index"
-          options={{
-            title: "Home",
-          }}
-        />
-
-        <Tabs.Screen
-          name="history"
-          options={{
-            title: "History",
-          }}
-        />
-
-        <Tabs.Screen
-          name="add"
-          options={{
-            title: "Add",
-          }}
-        />
-
-        <Tabs.Screen
-          name="analytics"
-          options={{
-            title: "Analytics",
-          }}
-        />
-
-        <Tabs.Screen
-          name="profile"
-          options={{
-            title: "Profile",
-          }}
-        />
+        <Tabs.Screen name="index" options={{ title: "Home" }} />
+        <Tabs.Screen name="history" options={{ title: "History" }} />
+        <Tabs.Screen name="add" options={{ title: "Add" }} />
+        <Tabs.Screen name="analytics" options={{ title: "Analytics" }} />
+        <Tabs.Screen name="profile" options={{ title: "Profile" }} />
       </Tabs>
-
-      <ExpenseModal
-        ref={bottomSheetRef}
-        handleAddExpense={addExpense}
-        handleAddExpenseWithFunds={addExpenseWithFunds}
-      />
     </>
-  );
-}
-
-export default function TabLayout() {
-  return (
-    <ExpenseProvider>
-      <SalaryProvider>
-        <TabShell />
-      </SalaryProvider>
-    </ExpenseProvider>
   );
 }

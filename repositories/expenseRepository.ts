@@ -1,5 +1,4 @@
 import { Platform } from "react-native";
-import * as SQLite from "expo-sqlite";
 import {
   collection,
   deleteDoc,
@@ -12,7 +11,9 @@ import {
 } from "firebase/firestore";
 
 import { db } from "@/firebase";
+import { onTableChange } from "@/database/changes";
 import { getLocalDatabase } from "@/database/localDb";
+import { queueCloudOperations } from "@/repositories/cloudOutbox";
 import { ensureLocalProfile, getLocalProfile } from "@/repositories/profileRepository";
 import { nowMs, toJson } from "@/repositories/shared";
 
@@ -79,8 +80,7 @@ export const upsertExpenses = async (
   }
 
   if (Platform.OS === "web") {
-    const batch = writeBatch(db);
-    const saved = expenses.map((expense) => {
+    const records = expenses.map((expense) => {
       const docRef = expense.id
         ? doc(db, "users", userId, "expenses", expense.id)
         : doc(collection(db, "users", userId, "expenses"));
@@ -90,14 +90,19 @@ export const upsertExpenses = async (
         userId,
       };
 
-      batch.set(docRef, record, { merge: true });
-
-      return record;
+      return { docRef, record };
     });
 
-    await batch.commit();
+    // Firestore accepts at most 500 writes in one batch.
+    for (let start = 0; start < records.length; start += 400) {
+      const batch = writeBatch(db);
+      records
+        .slice(start, start + 400)
+        .forEach(({ docRef, record }) => batch.set(docRef, record, { merge: true }));
+      await batch.commit();
+    }
 
-    return saved;
+    return records.map(({ record }) => record);
   }
 
   const dbx = await getLocalDatabase();
@@ -152,14 +157,14 @@ export const upsertExpenses = async (
   const profile = existingProfile || (await getLocalProfile(userId));
 
   if (profile?.syncMode === "sync_enabled") {
-    const batch = writeBatch(db);
-
-    payloads.forEach((payload) => {
-      const docRef = doc(db, "users", userId, "expenses", payload.id);
-      batch.set(docRef, payload, { merge: true });
-    });
-
-    await batch.commit();
+    await queueCloudOperations(
+      userId,
+      payloads.map((payload) => ({
+        collection: "expenses",
+        id: payload.id,
+        payload,
+      })),
+    );
   }
 
   return payloads;
@@ -177,7 +182,9 @@ export const deleteExpense = async (userId: string, expenseId: string) => {
   const profile = await getLocalProfile(userId);
 
   if (profile?.syncMode === "sync_enabled") {
-    await deleteDoc(doc(db, "users", userId, "expenses", expenseId));
+    await queueCloudOperations(userId, [
+      { collection: "expenses", id: expenseId },
+    ]);
   }
 };
 
@@ -212,9 +219,5 @@ export const subscribeExpenses = (
 
   run();
 
-  return SQLite.addDatabaseChangeListener((event) => {
-    if (event.tableName === "expenses") {
-      run();
-    }
-  });
+  return onTableChange(["expenses"], run);
 };

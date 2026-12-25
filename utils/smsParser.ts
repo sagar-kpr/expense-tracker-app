@@ -46,56 +46,52 @@ const debugSmsParse = (step: string, data?: Record<string, unknown>) => {
   console.log(`[SMS parser] ${step}`, data || "");
 };
 
-const expenseKeywords = [
-  "debited",
-  // "debit",
-  // "spent",
-  // "paid",
-  "withdrawn",
-  // "purchase",
-  // "sent",
-  // "upi payment",
+// Unambiguous banking words.
+const strongExpensePattern = /\b(?:debited|withdrawn)\b/i;
+const strongIncomePattern = /\b(?:credited|deposited)\b/i;
+// Everyday words: these count only when the message also mentions a bank rail.
+const weakExpensePattern = /\b(?:spent|paid|sent|purchase)\b/i;
+const weakIncomePattern = /\b(?:received|refund(?:ed)?|cashback)\b/i;
+const bankContextPattern =
+  /\b(?:a\/?c|acct?|account|card|upi|bank|wallet|neft|imps|rtgs|vpa)\b/i;
+// Messages that mention money but do not describe a completed transaction.
+const ignoredPatterns = [
+  /\b(?:otp|one[ -]time password|verification code)\b/i,
+  /\b(?:will|shall|to) be (?:auto[- ]?)?(?:debited|deducted|paid|credited|withdrawn)\b/i,
+  /\b(?:declined|failed|unsuccessful)\b/i,
+  /\b(?:has requested|payment request|requested money|is due|due on|due date)\b/i,
+  /\breceived\b.*\btowards\b.*\bcard\b/i,
 ];
 
-const incomeKeywords = [
-  "credited",
-  // "credit",
-  // "received",
-  "deposited",
-  // "salary",
-  // "refund",
-  // "cashback",
-];
-
-const transactionKeywords = [...expenseKeywords, ...incomeKeywords];
-
-const expenseCategoryKeywords: Array<{
-  category: string;
-  keywords: string[];
-}> = [
-  { category: "Food", keywords: ["restaurant", "swiggy", "zomato", "food"] },
-  { category: "Travel", keywords: ["ola", "uber", "metro", "fuel", "petrol"] },
+const expenseCategoryKeywords: { category: string; pattern: RegExp }[] = [
+  {
+    category: "Food",
+    pattern: /\b(?:restaurant|swiggy|zomato|food|cafe|dominos|pizza)/i,
+  },
+  {
+    category: "Travel",
+    pattern: /\b(?:ola\b|olacabs|uber|metro|fuel|petrol|rapido|irctc)/i,
+  },
   {
     category: "Shopping",
-    keywords: ["amazon", "flipkart", "myntra", "purchase", "shopping"],
+    pattern: /\b(?:amazon|flipkart|myntra|shopping|meesho|ajio)/i,
   },
   {
     category: "Bills",
-    keywords: ["bill", "electricity", "recharge", "broadband", "mobile"],
+    pattern: /\b(?:bill|electricity|recharge|broadband|mobile|airtel|jio)/i,
   },
-  { category: "Health", keywords: ["hospital", "medical", "pharmacy"] },
+  { category: "Health", pattern: /\b(?:hospital|medical|pharmacy|apollo)/i },
 ];
 
-const amountPatterns = [
-  /(?:inr|rs\.?|₹)\s*([0-9,]+(?:\.[0-9]{1,2})?)/gi,
-  /([0-9,]+(?:\.[0-9]{1,2})?)\s*(?:inr|rs\.?|₹)/gi,
-  /([0-9,]+(?:\.[0-9]{1,2})?)/gi,
+const currencyAmountPatterns = [
+  /(?:\binr|\brs\.?|₹)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)/gi,
+  /\b([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*(?:inr\b|rs\b|₹)/gi,
 ];
+// Some banks omit the currency: "debited by 500.00".
+const phrasedAmountPattern =
+  /\b(?:by|of|for|with|debited|credited|withdrawn|deposited)\s+([0-9][0-9,]*(?:\.[0-9]{1,2})?)(?![\w/-])/gi;
 
 const cleanAmount = (value: string) => Number(value.replace(/,/g, ""));
-
-const includesAny = (message: string, keywords: string[]) =>
-  keywords.some((keyword) => message.includes(keyword));
 
 const normalizeSmsInput = (input: string | NativeSmsMessage) => {
   if (typeof input === "string") {
@@ -130,20 +126,18 @@ export const isPhoneNumberSender = (senderId?: string) => {
   return digitCount >= 10 && digitCount <= 15;
 };
 
-const getFirstKeywordIndex = (message: string, keywords: string[]) => {
-  const indexes = keywords
-    .map((keyword) => message.indexOf(keyword))
+const firstIndex = (message: string, patterns: RegExp[]) => {
+  const indexes = patterns
+    .map((pattern) => message.search(pattern))
     .filter((index) => index >= 0);
 
   return indexes.length > 0 ? Math.min(...indexes) : -1;
 };
 
-const getManualTransactionType = (
-  message: string,
+const pickType = (
+  expenseIndex: number,
+  incomeIndex: number,
 ): SmsTransactionType | null => {
-  const expenseIndex = getFirstKeywordIndex(message, expenseKeywords);
-  const incomeIndex = getFirstKeywordIndex(message, incomeKeywords);
-
   if (expenseIndex < 0 && incomeIndex < 0) {
     return null;
   }
@@ -152,66 +146,74 @@ const getManualTransactionType = (
     return "income";
   }
 
-  if (incomeIndex < 0) {
-    return "expense";
+  return incomeIndex < 0 || expenseIndex <= incomeIndex ? "expense" : "income";
+};
+
+const getManualTransactionType = (
+  message: string,
+): SmsTransactionType | null => {
+  if (ignoredPatterns.some((pattern) => pattern.test(message))) {
+    return null;
   }
 
-  return expenseIndex <= incomeIndex ? "expense" : "income";
+  const strong = pickType(
+    firstIndex(message, [strongExpensePattern]),
+    firstIndex(message, [strongIncomePattern]),
+  );
+
+  if (strong || !bankContextPattern.test(message)) {
+    return strong;
+  }
+
+  return pickType(
+    firstIndex(message, [weakExpensePattern]),
+    firstIndex(message, [weakIncomePattern]),
+  );
 };
 
 const getManualCategory = (message: string, type: SmsTransactionType) => {
   if (type === "income") {
-    if (message.includes("salary")) {
+    if (/\bsalary\b/i.test(message)) {
       return "Salary";
     }
 
-    if (message.includes("refund") || message.includes("cashback")) {
-      return "Refund";
-    }
-
-    return "Cash";
+    return /\b(?:refund|cashback)/i.test(message) ? "Refund" : "Cash";
   }
 
-  const match = expenseCategoryKeywords.find((item) =>
-    includesAny(message, item.keywords),
+  return (
+    expenseCategoryKeywords.find((item) => item.pattern.test(message))
+      ?.category || "Other"
   );
-
-  return match?.category || "Other";
 };
 
 const isBalanceAmount = (message: string, startIndex: number) => {
-  const context = message.slice(Math.max(0, startIndex - 30), startIndex);
+  // Look back only to the previous amount: "Bal INR 9,000. INR 75 debited".
+  const context =
+    message
+      .slice(Math.max(0, startIndex - 30), startIndex)
+      .split(/\d[.;]\s/)
+      .pop() || "";
 
   return /\b(?:avl|available|bal|balance|closing|current)\b/i.test(context);
 };
 
+const findAmounts = (message: string, patterns: RegExp[]) =>
+  patterns
+    .flatMap((pattern) =>
+      [...message.matchAll(pattern)].map((match) => ({
+        amount: cleanAmount(match[1]),
+        index: match.index ?? 0,
+      })),
+    )
+    .filter(({ amount }) => Number.isFinite(amount) && amount > 0);
+
 const getAmount = (message: string) => {
-  const matches: Array<{ amount: number; index: number }> = [];
+  const amounts = [
+    ...findAmounts(message, currencyAmountPatterns),
+    ...findAmounts(message, [phrasedAmountPattern]),
+  ].filter(({ index }) => !isBalanceAmount(message, index));
 
-  for (const pattern of amountPatterns) {
-    let match: RegExpExecArray | null;
-    while ((match = pattern.exec(message)) !== null) {
-      if (!match[1]) {
-        continue;
-      }
-
-      const amount = cleanAmount(match[1]);
-
-      if (Number.isFinite(amount) && amount > 0) {
-        matches.push({ amount, index: match.index });
-      }
-    }
-  }
-
-  if (matches.length === 0) {
-    return null;
-  }
-
-  const nonBalanceMatch = matches.find(
-    (match) => !isBalanceAmount(message, match.index),
-  );
-
-  return nonBalanceMatch ? nonBalanceMatch.amount : matches[0].amount;
+  return amounts[0]?.amount ?? null;
 };
 
 const getDescription = (rawMessage: string, type: SmsTransactionType) => {
@@ -272,9 +274,8 @@ const parseSmsManually = (
   source: SmsSource,
   senderId?: string,
 ): ParsedSmsTransaction | null => {
-  const message = rawMessage.toLowerCase();
   const amount = getAmount(rawMessage);
-  const type = getManualTransactionType(message);
+  const type = getManualTransactionType(rawMessage);
 
   if (!amount || !type) {
     return null;
@@ -282,7 +283,7 @@ const parseSmsManually = (
 
   return {
     amount,
-    category: getManualCategory(message, type),
+    category: getManualCategory(rawMessage, type),
     description: getDescription(rawMessage, type),
     duplicateKey: getSmsDuplicateKey(rawMessage),
     rawMessage,
@@ -293,36 +294,13 @@ const parseSmsManually = (
   };
 };
 
-const getManualFallbackResult = (
-  rawMessage: string,
-  source: SmsSource,
-  senderId?: string,
-): SmsParseResult => {
-  const transaction = parseSmsManually(rawMessage, source, senderId);
-
-  if (transaction) {
-    debugSmsParse("manual fallback accepted", {
-      amount: transaction.amount,
-      category: transaction.category,
-      type: transaction.type,
-    });
-
-    return { transaction };
-  }
-
-  debugSmsParse("manual fallback rejected");
-
-  return { reason: "missing-amount", transaction: null };
-};
-
 export const parseSmsMessageResult = async (
   input: string | NativeSmsMessage,
   source: SmsSource = "manual-paste",
 ): Promise<SmsParseResult> => {
   const { rawMessage, senderId } = normalizeSmsInput(input);
-  const message = rawMessage.toLowerCase();
   const amount = getAmount(rawMessage);
-  const hasKeyword = includesAny(message, transactionKeywords);
+  const hasKeyword = getManualTransactionType(rawMessage) !== null;
 
   debugSmsParse("local gate", {
     hasAmount: Boolean(amount),
@@ -360,9 +338,9 @@ export const parseSmsMessageResult = async (
     return { transaction: manualTransaction };
   }
 
-  debugSmsParse("manual parser failed, using fallback");
+  debugSmsParse("manual parser rejected");
 
-  return getManualFallbackResult(rawMessage, source, senderId);
+  return { reason: "missing-amount", transaction: null };
 };
 
 export const parseSmsMessage = async (

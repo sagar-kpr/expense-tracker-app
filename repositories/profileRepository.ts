@@ -9,6 +9,7 @@ import {
 
 import { db } from "@/firebase";
 import { getLocalDatabase } from "@/database/localDb";
+import { clearCloudOutbox } from "@/repositories/cloudOutbox";
 import {
   boolToInt,
   fromJson,
@@ -50,6 +51,8 @@ const defaultProfile = (email = "", name = ""): UserProfile => ({
   darkMode: false,
   syncMode: "local_only",
 });
+
+export const cloudRestoreKey = (userId: string) => `cloud_restore:${userId}`;
 
 const mapRowToProfile = (row: any): UserProfile | null => {
   if (!row) {
@@ -207,23 +210,22 @@ export const setProfileSyncMode = async (
   userId: string,
   syncMode: SyncMode,
 ) => {
-  const current = (await getLocalProfile(userId)) || defaultProfile();
   const nextProfile = await saveProfile(userId, {
     syncMode,
   });
 
-  await upsertRemoteAccountRecord(userId, {
-    email: current.email,
-    displayName: current.name ?? "",
-    syncMode,
-  });
+  if (Platform.OS === "web") {
+    return nextProfile;
+  }
 
   if (syncMode === "sync_enabled") {
-    const { uploadLocalAccountToFirestore } = await import(
+    const { queueLocalAccountBackup } = await import(
       "@/repositories/accountRepository"
     );
 
-    await uploadLocalAccountToFirestore(userId);
+    await queueLocalAccountBackup(userId);
+  } else {
+    await clearCloudOutbox(userId);
   }
 
   return nextProfile;
@@ -256,6 +258,13 @@ export const mirrorProfileMetadataToRemote = async (
       onboarding: Boolean(profile.onboarding),
       businessName: profile.businessName ?? "",
       darkMode: Boolean(profile.darkMode),
+      // Salary details leave the device only when the user enables backup.
+      ...(profile.syncMode === "sync_enabled"
+        ? {
+            salary: profile.salary ?? null,
+            salaryDate: profile.salaryDate ?? null,
+          }
+        : {}),
       syncMode: (profile.syncMode ?? current.syncMode ?? "local_only") as SyncMode,
       updatedAt: timestamp,
       createdAt: current.createdAt ?? timestamp,
@@ -383,12 +392,28 @@ export const ensureLocalProfile = async (params: {
       return remote;
     }
 
-    return upsertLocalProfile(params.userId, {
+    const restoresFromCloud = remote.syncMode === "sync_enabled";
+    const missingSalary =
+      remote.type === "salary" && !(Number(remote.salary) > 0);
+    const restored = await upsertLocalProfile(params.userId, {
       ...defaultProfile(params.email, params.name ?? ""),
       ...remote,
+      // Without a backup, the salary lives only on the old device: ask again.
+      onboarding:
+        missingSalary && !restoresFromCloud ? false : remote.onboarding,
       email: remote.email || params.email,
       name: remote.name ?? params.name ?? "",
     });
+
+    if (restoresFromCloud) {
+      const localDb = await getLocalDatabase();
+      await localDb.runAsync(
+        "INSERT OR REPLACE INTO app_meta (key, value) VALUES (?, 'pending')",
+        cloudRestoreKey(params.userId),
+      );
+    }
+
+    return restored;
   }
 
   if (Platform.OS === "web") {
@@ -423,7 +448,10 @@ export const saveProfile = async (userId: string, updates: Partial<UserProfile>)
     ...updates,
   });
 
-  await mirrorProfileMetadataToRemote(userId, nextProfile);
+  // The device is the source of truth. If this fails, startup retries it.
+  void mirrorProfileMetadataToRemote(userId, nextProfile).catch((error) => {
+    console.log("Profile backup will retry later:", error);
+  });
 
   return nextProfile;
 };

@@ -24,6 +24,7 @@ import * as Notifications from "expo-notifications";
 import { useAuth } from "@/context/AuthContext";
 import {
   deletePendingTransaction,
+  deletePendingTransactions,
   listPendingTransactions,
   subscribePendingTransactions,
   updatePendingTransaction,
@@ -32,7 +33,9 @@ import {
 } from "@/repositories/pendingTransactionRepository";
 import { createId } from "@/repositories/shared";
 import {
+  type BulkSkipReason,
   saveExpenseWithAdditionalFunds,
+  saveTransactionsInBulk,
   saveTransactionWithSalaryValidation,
   type SalaryTransactionSaveResult,
 } from "@/services/salaryBalance";
@@ -50,6 +53,10 @@ import {
 
 export type PendingTransaction = PendingTransactionRecord;
 
+export type BulkApprovalResult = {
+  approved: number;
+  skipped: { id: string; reason: BulkSkipReason | "salary" }[];
+};
 type PendingApprovalResult = SalaryTransactionSaveResult | { status: "salary-confirmed" };
 
 type PendingTransactionInput = Omit<PendingTransaction, "id">;
@@ -85,7 +92,10 @@ type PendingTransactionContextType = {
     transaction: PendingTransaction,
     additionalFunds: number,
   ) => Promise<SalaryTransactionSaveResult>;
+  approvePendingTransactions: (transactions: PendingTransaction[]) => Promise<BulkApprovalResult>;
   ignorePendingTransaction: (id: string) => Promise<void>;
+  ignorePendingTransactions: (ids: string[]) => Promise<void>;
+  restorePendingTransactions: (transactions: PendingTransaction[]) => Promise<void>;
   loading: boolean;
   pendingCount: number;
   pendingCredits: PendingTransaction[];
@@ -131,6 +141,21 @@ const getPendingDuplicateFingerprint = (transaction: ParsedSmsTransaction) => {
   }
 
   return getSmsDuplicateId(getSmsTransactionDuplicateKey(transaction));
+};
+
+const toExpense = (transaction: PendingTransaction, accountType?: string) => {
+  const addsFunds = accountType === "salary" && transaction.type === "income";
+
+  return {
+    id: transaction.id,
+    amount: transaction.amount,
+    description: transaction.rawMessage?.trim() || transaction.description,
+    category: addsFunds ? "Additional Funds" : transaction.category,
+    type: transaction.type || ("expense" as const),
+    createdAt: (transaction.createdAt as string | undefined) || new Date().toISOString(),
+    updatedAt: Date.now(),
+    source: addsFunds ? "sms-additional-funds" : transaction.source,
+  };
 };
 
 export const PendingTransactionProvider = ({
@@ -358,7 +383,7 @@ export const PendingTransactionProvider = ({
     );
   };
 
-  const importNativeSmsMessages = async () => {
+  const importNativeSmsMessages = async (requestPermissions = true) => {
     if (
       Platform.OS !== "android" ||
       !SmsTransactionModule ||
@@ -368,7 +393,9 @@ export const PendingTransactionProvider = ({
       return;
     }
 
-    await requestSmsPermissions();
+    if (requestPermissions) {
+      await requestSmsPermissions();
+    }
 
     const messages = await SmsTransactionModule.getPendingMessages!();
 
@@ -478,6 +505,8 @@ export const PendingTransactionProvider = ({
                   processedNativeMessagesRef.current = [
                     ...processedNativeMessagesRef.current, rawMessage,
                   ];
+                  // Clear the native queue now, so a restart cannot import it again.
+                  return importNativeSmsMessages(false);
                 })
                 .catch((error) => {
                   console.log("Native SMS event import error:", error);
@@ -517,23 +546,7 @@ export const PendingTransactionProvider = ({
 
     const result = await saveTransactionWithSalaryValidation({
       profile: userData,
-      transaction: {
-        id: transaction.id,
-        amount: transaction.amount,
-        description:
-          transaction.rawMessage?.trim() || transaction.description,
-        category:
-          userData.type === "salary" && transaction.type === "income"
-            ? "Additional Funds"
-            : transaction.category,
-        type: transaction.type || "expense",
-        createdAt: transaction.createdAt || new Date().toISOString(),
-        updatedAt: Date.now(),
-        source:
-          userData.type === "salary" && transaction.type === "income"
-            ? "sms-additional-funds"
-            : transaction.source,
-      },
+      transaction: toExpense(transaction, userData.type),
       userId: user.uid,
     });
 
@@ -582,6 +595,38 @@ export const PendingTransactionProvider = ({
     await deletePendingTransaction(user.uid, id);
   };
 
+  const approvePendingTransactions = async (transactions: PendingTransaction[]): Promise<BulkApprovalResult> => {
+    if (!user?.uid || !userData) {
+      throw new Error("Sign in before approving transactions.");
+    }
+
+    // A salary starts a new cycle, so it is always confirmed on its own.
+    const isSalary = (item: PendingTransaction) => userData.type === "salary" && isSalaryCredit(item);
+    const { savedIds, skipped } = await saveTransactionsInBulk({
+      profile: userData,
+      transactions: transactions.filter((item) => !isSalary(item)).map((item) => toExpense(item, userData.type)),
+      userId: user.uid,
+    });
+
+    await deletePendingTransactions(user.uid, savedIds);
+
+    return {
+      approved: savedIds.length,
+      skipped: [...skipped, ...transactions.filter(isSalary).map((item) => ({ id: item.id, reason: "salary" as const }))],
+    };
+  };
+
+  const ignorePendingTransactions = async (ids: string[]) => {
+    if (user?.uid) await deletePendingTransactions(user.uid, ids);
+  };
+
+  const restorePendingTransactions = async (transactions: PendingTransaction[]) => {
+    if (!user?.uid) return;
+    const userId = user.uid;
+
+    await Promise.all(transactions.map((item) => upsertPendingTransaction(userId, item)));
+  };
+
   const updateTransaction = async (
     id: string,
     data: Partial<PendingTransactionInput>,
@@ -593,18 +638,6 @@ export const PendingTransactionProvider = ({
     await updatePendingTransaction(user.uid, id, data);
   };
 
-  useEffect(() => {
-    if (!user?.uid) {
-      return;
-    }
-
-    listPendingTransactions(user.uid)
-      .then(setPendingTransactions)
-      .catch((error) => {
-        console.log("Pending refresh error:", error);
-      });
-  }, [user?.uid]);
-
   return (
     <PendingTransactionContext.Provider
       value={{
@@ -612,7 +645,10 @@ export const PendingTransactionProvider = ({
         addPendingFromSmsWithResult,
         approvePendingTransaction,
         approvePendingTransactionWithFunds,
+        approvePendingTransactions,
         ignorePendingTransaction,
+        ignorePendingTransactions,
+        restorePendingTransactions,
         loading,
         pendingCount: pendingTransactions.length,
         pendingCredits,

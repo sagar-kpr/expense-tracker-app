@@ -35,10 +35,6 @@ export default function AppUpdateCard() {
     !!apkUrl &&
     latestBuildVersion > currentBuildVersion;
 
-  console.log("Current build version:", currentBuildVersion);
-  console.log("Latest build version from Firestore:", latestBuildVersion);
-  console.log("APK URL from Firestore:", apkUrl);
-  console.log("Is update available?", hasUpdate);
 
   useEffect(() => {
     if (Platform.OS !== "android") {

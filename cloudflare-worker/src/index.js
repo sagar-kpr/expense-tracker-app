@@ -1,3 +1,5 @@
+import { parseSmsMessageResult } from "../../utils/smsParser.ts";
+
 const CORS_HEADERS = {
   "Access-Control-Allow-Headers": "Authorization, Content-Type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
@@ -12,147 +14,8 @@ const FIRESTORE_API_BASE = (projectId) =>
 let cachedFirestoreAccessToken;
 let cachedFirestoreAccessTokenExpiry = 0;
 let cachedJwks;
-const pendingAmountRecentCache = new Map();
-const DUPLICATE_AMOUNT_WINDOW_MS = 7_000;
-const expenseKeywords = [
-  "debited",
-  "withdrawn",
-  "spent",
-  "paid",
-  "purchase",
-  "sent",
-  "upi payment",
-];
-
-const incomeKeywords = [
-  "credited",
-  "deposited",
-  "salary",
-  "refund",
-  "cashback",
-  "received",
-];
-
-const transactionKeywords = [...expenseKeywords, ...incomeKeywords];
-
-const expenseCategoryKeywords = [
-  { category: "Food", keywords: ["restaurant", "swiggy", "zomato", "food"] },
-  { category: "Travel", keywords: ["ola", "uber", "metro", "fuel", "petrol"] },
-  {
-    category: "Shopping",
-    keywords: ["amazon", "flipkart", "myntra", "purchase", "shopping"],
-  },
-  {
-    category: "Bills",
-    keywords: ["bill", "electricity", "recharge", "broadband", "mobile"],
-  },
-  { category: "Health", keywords: ["hospital", "medical", "pharmacy"] },
-];
-
-const amountPatterns = [
-  /(?:inr|rs\.?|₹)\s*([0-9,]+(?:\.[0-9]{1,2})?)/gi,
-  /([0-9,]+(?:\.[0-9]{1,2})?)\s*(?:inr|rs\.?|₹)/gi,
-  /([0-9,]+(?:\.[0-9]{1,2})?)/gi,
-];
-
-const cleanAmount = (value) => Number(String(value || "").replace(/,/g, ""));
-
-const includesAny = (message, keywords) =>
-  keywords.some((keyword) => message.includes(keyword));
-
-const getFirstKeywordIndex = (message, keywords) => {
-  const indexes = keywords
-    .map((keyword) => message.indexOf(keyword))
-    .filter((index) => index >= 0);
-
-  return indexes.length > 0 ? Math.min(...indexes) : -1;
-};
-
-const getManualTransactionType = (message) => {
-  const expenseIndex = getFirstKeywordIndex(message, expenseKeywords);
-  const incomeIndex = getFirstKeywordIndex(message, incomeKeywords);
-
-  if (expenseIndex < 0 && incomeIndex < 0) {
-    return null;
-  }
-
-  if (expenseIndex < 0) {
-    return "income";
-  }
-
-  if (incomeIndex < 0) {
-    return "expense";
-  }
-
-  return expenseIndex <= incomeIndex ? "expense" : "income";
-};
-
-const getManualCategory = (message, type) => {
-  if (type === "income") {
-    if (message.includes("salary")) {
-      return "Salary";
-    }
-
-    if (message.includes("refund") || message.includes("cashback")) {
-      return "Refund";
-    }
-
-    return "Cash";
-  }
-
-  const match = expenseCategoryKeywords.find((item) =>
-    includesAny(message, item.keywords),
-  );
-
-  return match?.category || "Other";
-};
-
-const isBalanceAmount = (message, startIndex) => {
-  const context = message.slice(Math.max(0, startIndex - 30), startIndex);
-
-  return /\b(?:avl|available|bal|balance|closing|current)\b/i.test(context);
-};
-
-const getAmount = (message) => {
-  const matches = [];
-
-  for (const pattern of amountPatterns) {
-    pattern.lastIndex = 0;
-
-    let match;
-    while ((match = pattern.exec(message)) !== null) {
-      if (!match[1]) {
-        continue;
-      }
-
-      const amount = cleanAmount(match[1]);
-
-      if (Number.isFinite(amount) && amount > 0) {
-        matches.push({ amount, index: match.index });
-      }
-    }
-  }
-
-  if (matches.length === 0) {
-    return null;
-  }
-
-  const nonBalanceMatch = matches.find(
-    (match) => !isBalanceAmount(message, match.index),
-  );
-
-  return nonBalanceMatch ? nonBalanceMatch.amount : matches[0].amount;
-};
-
-const getDescription = (rawMessage, type) => {
-  const normalized = String(rawMessage || "").replace(/\s+/g, " ").trim();
-
-  if (!normalized) {
-    return type === "income" ? "Detected income" : "Detected expense";
-  }
-
-  return normalized;
-};
+const recentMessages = new Map();
+const DUPLICATE_MESSAGE_WINDOW_MS = 7_000;
 
 const jsonResponse = (body, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -180,29 +43,21 @@ const normalizeMessageKey = (value) =>
 
 const getPendingDuplicateKey = (rawMessage) => normalizeMessageKey(rawMessage);
 
-const getPendingAmountCacheKey = (userId, amount) => `${userId}:${amount}`;
-
-const prunePendingAmountCache = (now = Date.now()) => {
-  for (const [key, entry] of pendingAmountRecentCache.entries()) {
-    if (!entry || now - entry.timestamp > DUPLICATE_AMOUNT_WINDOW_MS) {
-      pendingAmountRecentCache.delete(key);
-    }
+/** Only an identical message is a duplicate; equal amounts can be real payments. */
+const claimMessage = (userId, message, now = Date.now()) => {
+  for (const [key, timestamp] of recentMessages) {
+    if (now - timestamp > DUPLICATE_MESSAGE_WINDOW_MS) recentMessages.delete(key);
   }
-};
 
-const isRecentSameAmountPending = (userId, amount, now = Date.now()) => {
-  prunePendingAmountCache(now);
+  const key = `${userId}:${getPendingDuplicateKey(message)}`;
 
-  return pendingAmountRecentCache.has(
-    getPendingAmountCacheKey(userId, amount),
-  );
-};
+  if (recentMessages.has(key)) {
+    return null;
+  }
 
-const markRecentSameAmountPending = (userId, amount, now = Date.now()) => {
-  prunePendingAmountCache(now);
-  pendingAmountRecentCache.set(getPendingAmountCacheKey(userId, amount), {
-    timestamp: now,
-  });
+  recentMessages.set(key, now);
+
+  return () => recentMessages.delete(key);
 };
 
 const toBase64Url = (input) => {
@@ -390,13 +245,17 @@ const getFirestoreDocument = async (env, documentPath) => {
   return response.json();
 };
 
-const userDocumentExists = async (env, userId) => {
-  const document = await getFirestoreDocument(
-    env,
-    `users/${encodeURIComponent(userId)}`,
-  );
+const getUserDocument = (env, userId) =>
+  getFirestoreDocument(env, `users/${encodeURIComponent(userId)}`);
 
-  return Boolean(document);
+const secretsMatch = async (left, right) => {
+  const digest = async (value) =>
+    new Uint8Array(
+      await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)),
+    );
+  const [a, b] = await Promise.all([digest(left), digest(right)]);
+
+  return a.reduce((diff, byte, index) => diff | (byte ^ b[index]), 0) === 0;
 };
 
 const buildPendingTransactionRecord = (
@@ -456,12 +315,11 @@ const writePendingTransactionToFirestore = async (env, userId, transaction) => {
   return response.json();
 };
 
-const classifySmsTransaction = async (message, source, senderId) => {
-  const normalizedMessage = String(message || "").toLowerCase();
-  const amount = getAmount(message);
-  const type = getManualTransactionType(normalizedMessage);
+const classifySmsTransaction = async (message) => {
+  // The phone automation has already chosen which messages to forward.
+  const { transaction } = await parseSmsMessageResult(message, "manual-paste");
 
-  if (!amount || !type) {
+  if (!transaction) {
     return {
       amount: 0,
       category: "",
@@ -473,12 +331,12 @@ const classifySmsTransaction = async (message, source, senderId) => {
   }
 
   return {
-    amount,
-    category: getManualCategory(normalizedMessage, type),
+    amount: transaction.amount,
+    category: transaction.category,
     isTransaction: true,
-    summary: getDescription(message, type),
-    transactionDate: new Date().toISOString(),
-    type,
+    summary: message.replace(/\s+/g, " ").trim(),
+    transactionDate: transaction.transactionDate,
+    type: transaction.type,
   };
 };
 
@@ -515,8 +373,8 @@ const base64UrlToBytes = (value) => {
 const base64UrlToJson = (value) =>
   JSON.parse(new TextDecoder().decode(base64UrlToBytes(value)));
 
-const getFirebaseJwks = async () => {
-  if (cachedJwks) {
+const getFirebaseJwks = async (refresh = false) => {
+  if (cachedJwks && !refresh) {
     return cachedJwks;
   }
 
@@ -548,8 +406,10 @@ const verifyFirebaseIdToken = async (idToken, projectId) => {
     throw new Error("Unsupported token header.");
   }
 
-  const jwks = await getFirebaseJwks();
-  const jwk = jwks.keys?.find((key) => key.kid === header.kid);
+  const findKey = (jwks) => jwks.keys?.find((key) => key.kid === header.kid);
+  // Google rotates these keys, so refresh once when the key is unknown.
+  const jwk =
+    findKey(await getFirebaseJwks()) || findKey(await getFirebaseJwks(true));
 
   if (!jwk) {
     throw new Error("Unknown Firebase signing key.");
@@ -595,6 +455,65 @@ const getBearerToken = (request) => {
   return match?.[1] || null;
 };
 
+const storePendingTransaction = async (request, env, userId) => {
+  let data;
+
+  try {
+    data = await request.json();
+  } catch {
+    return errorResponse("Invalid JSON body.", 400);
+  }
+
+  const readText = (value) => (typeof value === "string" ? value.trim() : "");
+  const message = readText(data?.message);
+
+  if (!message) {
+    return errorResponse("SMS message is required.", 400);
+  }
+
+  if (message.length > 2000) {
+    return errorResponse("SMS message is too long.", 400);
+  }
+
+  const result = await classifySmsTransaction(message);
+
+  if (!result.isTransaction) {
+    return jsonResponse({ pending: null, reason: "not-a-transaction", result });
+  }
+
+  const releaseMessage = claimMessage(userId, message);
+
+  if (!releaseMessage) {
+    return jsonResponse({
+      pending: null,
+      reason: "duplicate-message",
+      result,
+      stored: false,
+    });
+  }
+
+  const pending = {
+    ...buildPendingTransactionRecord(
+      message,
+      readText(data?.senderId),
+      result,
+      readText(data?.source),
+    ),
+    id: `sms_${crypto.randomUUID()}`,
+    userId,
+  };
+
+  try {
+    await writePendingTransactionToFirestore(env, userId, pending);
+  } catch (error) {
+    // Let the automation retry this message immediately.
+    releaseMessage();
+    throw error;
+  }
+
+  return jsonResponse({ pending, result, stored: true });
+};
+
 const handlePendingTransactionStore = async (request, env) => {
   const token = getBearerToken(request);
 
@@ -602,82 +521,21 @@ const handlePendingTransactionStore = async (request, env) => {
     return errorResponse("Missing authorization token.", 401);
   }
 
+  let payload;
+
   try {
-    const payload = await verifyFirebaseIdToken(token, env.FIREBASE_PROJECT_ID);
-    const data = await request.json();
-    const message =
-      typeof data?.message === "string" ? data.message.trim() : "";
-    const source =
-      typeof data?.source === "string" ? data.source.trim() : "web-api";
-    const senderId =
-      typeof data?.senderId === "string" ? data.senderId.trim() : "";
+    payload = await verifyFirebaseIdToken(token, env.FIREBASE_PROJECT_ID);
+  } catch (error) {
+    console.error("Firebase token verification failed", error);
 
-    if (!message) {
-      return errorResponse("SMS message is required.", 400);
-    }
+    return errorResponse("Unauthorized.", 401);
+  }
 
-    if (message.length > 2000) {
-      return errorResponse("SMS message is too long.", 400);
-    }
-
-    const classificationResponse = await classifySmsTransaction(
-      message,
-      source,
-      senderId,
-    );
-
-    if (classificationResponse instanceof Response) {
-      return classificationResponse;
-    }
-
-    if (!classificationResponse.isTransaction) {
-      return jsonResponse(
-        {
-          pending: null,
-          reason: "not-a-transaction",
-          result: classificationResponse,
-        },
-        200,
-      );
-    }
-
-    const pending = buildPendingTransactionRecord(
-      message,
-      senderId,
-      classificationResponse,
-      source,
-    );
-    const now = Date.now();
-    if (isRecentSameAmountPending(userId, pending.amount, now)) {
-      return jsonResponse(
-        {
-          pending: null,
-          reason: "duplicate-amount-window",
-          result: classificationResponse,
-          stored: false,
-        },
-        200,
-      );
-    }
-
-    markRecentSameAmountPending(userId, pending.amount, now);
-    pending.id = `sms_${Math.abs(
-      getPendingDuplicateKey(message)
-        .split("")
-        .reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) | 0, 0),
-    ).toString(36)}`;
-
-    const userId = payload.user_id || payload.sub;
-
-    await writePendingTransactionToFirestore(env, userId, pending);
-
-    return jsonResponse(
-      {
-        pending,
-        result: classificationResponse,
-        stored: true,
-      },
-      200,
+  try {
+    return await storePendingTransaction(
+      request,
+      env,
+      payload.user_id || payload.sub,
     );
   } catch (error) {
     console.error("Pending transaction store failed", error);
@@ -688,105 +546,26 @@ const handlePendingTransactionStore = async (request, env) => {
 
 const handleUidPendingTransactionStore = async (request, env, userId) => {
   try {
-    if (!userId) {
-      return errorResponse("Missing user id.", 400);
+    const user = await getUserDocument(env, userId);
+
+    if (!user) {
+      return errorResponse("User not found.", 404);
     }
 
-    const exists = await userDocumentExists(env, userId);
+    // Links created before tokens existed keep working until the user creates a
+    // secure link in the app. From then on the token is required.
+    const expected = user.fields?.automationToken?.stringValue;
+    const provided = new URL(request.url).searchParams.get("token") || "";
 
-    if (!exists) {
-      return errorResponse("User not found.", 404, {
-        userId,
-      });
+    if (expected && !(await secretsMatch(provided, expected))) {
+      return errorResponse("Invalid automation link.", 401);
     }
 
-    let data;
-
-    try {
-      data = await request.json();
-    } catch {
-      return errorResponse("Invalid JSON body.", 400);
-    }
-
-    const message =
-      typeof data?.message === "string" ? data.message.trim() : "";
-    const source =
-      typeof data?.source === "string" ? data.source.trim() : "web-api";
-    const senderId =
-      typeof data?.senderId === "string" ? data.senderId.trim() : "";
-
-    if (!message) {
-      return errorResponse("SMS message is required.", 400);
-    }
-
-    if (message.length > 2000) {
-      return errorResponse("SMS message is too long.", 400);
-    }
-
-    const classificationResponse = await classifySmsTransaction(
-      message,
-      source,
-      senderId,
-    );
-
-    if (classificationResponse instanceof Response) {
-      return classificationResponse;
-    }
-
-    if (!classificationResponse.isTransaction) {
-      return jsonResponse(
-        {
-          pending: null,
-          reason: "not-a-transaction",
-          result: classificationResponse,
-        },
-        200,
-      );
-    }
-
-    const pending = buildPendingTransactionRecord(
-      message,
-      senderId,
-      classificationResponse,
-      source,
-    );
-    const now = Date.now();
-    if (isRecentSameAmountPending(userId, pending.amount, now)) {
-      return jsonResponse(
-        {
-          pending: null,
-          reason: "duplicate-amount-window",
-          result: classificationResponse,
-          stored: false,
-        },
-        200,
-      );
-    }
-
-    markRecentSameAmountPending(userId, pending.amount, now);
-    pending.id = `sms_${Math.abs(
-      getPendingDuplicateKey(message)
-        .split("")
-        .reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) | 0, 0),
-    ).toString(36)}`;
-    pending.userId = userId;
-
-    await writePendingTransactionToFirestore(env, userId, pending);
-
-    return jsonResponse(
-      {
-        pending,
-        result: classificationResponse,
-        stored: true,
-      },
-      200,
-    );
+    return await storePendingTransaction(request, env, userId);
   } catch (error) {
     console.error("UID pending transaction handler failed", error);
 
-    return errorResponse("Unable to store pending transaction.", 500, {
-      message: error instanceof Error ? error.message : String(error),
-    });
+    return errorResponse("Unable to store pending transaction.", 500);
   }
 };
 
@@ -798,13 +577,13 @@ export default {
 
     const pathname = new URL(request.url).pathname.replace(/\/+$/, "") || "/";
 
+    if (request.method !== "POST") {
+      return errorResponse("Method not allowed.", 405);
+    }
+
     const pendingUserId = parsePendingTransactionsPath(pathname);
     if (pendingUserId) {
       return handleUidPendingTransactionStore(request, env, pendingUserId);
-    }
-
-    if (request.method !== "POST") {
-      return errorResponse("Method not allowed.", 405);
     }
 
     if (pathname === "/api/pending-transactions") {
@@ -836,9 +615,6 @@ export default {
     }
 
     const message = data?.message;
-    const source = data?.source;
-    const senderId =
-      typeof data?.senderId === "string" ? data.senderId.trim() : "";
 
     if (typeof message !== "string" || !message.trim()) {
       return jsonResponse({ error: "SMS message is required." }, 400);
@@ -849,7 +625,7 @@ export default {
     }
 
     return jsonResponse(
-      await classifySmsTransaction(message.trim(), source, senderId),
+      await classifySmsTransaction(message.trim()),
     );
   },
 };

@@ -1,4 +1,3 @@
-import * as SQLite from "expo-sqlite";
 import {
     collection,
     deleteDoc,
@@ -12,8 +11,10 @@ import {
 } from "firebase/firestore";
 import { Platform } from "react-native";
 
+import { onTableChange } from "@/database/changes";
 import { getLocalDatabase } from "@/database/localDb";
 import { db } from "@/firebase";
+import { queueCloudOperations } from "@/repositories/cloudOutbox";
 import { getLocalProfile } from "@/repositories/profileRepository";
 import { nowMs, toJson } from "@/repositories/shared";
 
@@ -268,11 +269,9 @@ export const upsertSalaryHistory = async (
   const profile = await getLocalProfile(userId);
 
   if (profile?.syncMode === "sync_enabled") {
-    await setDoc(doc(db, "users", userId, "salaryHistory", entry.id), {
-      ...payload,
-      id: entry.id,
-      userId,
-    });
+    await queueCloudOperations(userId, [
+      { collection: "salaryHistory", id: entry.id, payload },
+    ]);
   }
 
   return payload;
@@ -334,14 +333,13 @@ export const upsertSalaryArrival = async (
   const profile = await getLocalProfile(userId);
 
   if (profile?.syncMode === "sync_enabled") {
-    await setDoc(
-      doc(db, "users", userId, "salaryArrivals", entry.expectedCycleKey),
+    await queueCloudOperations(userId, [
       {
-        ...payload,
+        collection: "salaryArrivals",
         id: entry.expectedCycleKey,
-        userId,
+        payload: { ...payload, id: entry.expectedCycleKey },
       },
-    );
+    ]);
   }
 
   return payload;
@@ -437,15 +435,13 @@ export const upsertSalarySnapshot = async (
   const profile = await getLocalProfile(userId);
 
   if (profile?.syncMode === "sync_enabled") {
-    const payloadForFirestore = sanitizeFirestorePayload({
-      ...payload,
-      id: entry.cycleKey,
-      userId,
-    });
-    await setDoc(
-      doc(db, "users", userId, "salaryCycleSnapshots", entry.cycleKey),
-      payloadForFirestore,
-    );
+    await queueCloudOperations(userId, [
+      {
+        collection: "salaryCycleSnapshots",
+        id: entry.cycleKey,
+        payload: { ...payload, id: entry.cycleKey },
+      },
+    ]);
   }
 
   return payload;
@@ -613,40 +609,28 @@ export const commitSalaryCycleRollover = async (
   const profile = await getLocalProfile(userId);
 
   if (profile?.syncMode === "sync_enabled") {
-    const batch = writeBatch(db);
-    batch.set(
-      doc(db, "users", userId, "salaryArrivals", arrival.expectedCycleKey),
-      arrival,
-      { merge: true },
-    );
-    batch.set(
-      doc(db, "users", userId, "salaryCycleSnapshots", closedSnapshot.cycleKey),
-      closedSnapshot,
-      { merge: true },
-    );
-    batch.set(
-      doc(db, "users", userId, "salaryCycleSnapshots", openSnapshot.cycleKey),
-      openSnapshot,
-      { merge: true },
-    );
-
-    if (
-      input.deleteSnapshotId &&
+    await queueCloudOperations(userId, [
+      {
+        collection: "salaryArrivals",
+        id: arrival.expectedCycleKey,
+        payload: arrival,
+      },
+      {
+        collection: "salaryCycleSnapshots",
+        id: closedSnapshot.cycleKey,
+        payload: closedSnapshot,
+      },
+      {
+        collection: "salaryCycleSnapshots",
+        id: openSnapshot.cycleKey,
+        payload: openSnapshot,
+      },
+      ...(input.deleteSnapshotId &&
       input.deleteSnapshotId !== closedSnapshot.cycleKey &&
       input.deleteSnapshotId !== openSnapshot.cycleKey
-    ) {
-      batch.delete(
-        doc(
-          db,
-          "users",
-          userId,
-          "salaryCycleSnapshots",
-          input.deleteSnapshotId,
-        ),
-      );
-    }
-
-    await batch.commit();
+        ? [{ collection: "salaryCycleSnapshots", id: input.deleteSnapshotId }]
+        : []),
+    ]);
   }
 };
 
@@ -666,7 +650,9 @@ export const deleteSalarySnapshot = async (userId: string, id: string) => {
   const profile = await getLocalProfile(userId);
 
   if (profile?.syncMode === "sync_enabled") {
-    await deleteDoc(doc(db, "users", userId, "salaryCycleSnapshots", id));
+    await queueCloudOperations(userId, [
+      { collection: "salaryCycleSnapshots", id },
+    ]);
   }
 };
 
@@ -679,6 +665,36 @@ export const subscribeSalaryRecords = (
   }) => void,
   onError?: (error: unknown) => void,
 ) => {
+  if (Platform.OS === "web") {
+    let arrivals: SalaryArrivalEntry[] | undefined;
+    let history: SalaryHistoryEntry[] | undefined;
+    let snapshots: SalaryCycleSnapshot[] | undefined;
+    const publish = () => {
+      if (arrivals && history && snapshots) onChange({ arrivals, history, snapshots });
+    };
+    // Same queries as the list functions, so those reuse these live results.
+    const listen = <T>(name: string, order: string, store: (items: T[]) => void) =>
+      onSnapshot(
+        query(collection(db, "users", userId, name), orderBy(order, "asc")),
+        (result) => {
+          store(result.docs.map((item) => ({ ...item.data(), id: item.id, userId }) as T));
+          publish();
+        },
+        onError,
+      );
+    const unsubscribers = [
+      listen<SalaryArrivalEntry>("salaryArrivals", "arrivedAtMs", (items) => { arrivals = items; }),
+      listen<SalaryHistoryEntry>("salaryHistory", "createdAtMs", (items) => { history = items; }),
+      listen<SalaryCycleSnapshot>("salaryCycleSnapshots", "cycleStartMs", (items) => { snapshots = normalizeSnapshotStatuses(items.map(mapSnapshotRow)); }),
+    ];
+
+    return {
+      remove() {
+        unsubscribers.forEach((unsubscribe) => unsubscribe());
+      },
+    };
+  }
+
   const run = async () => {
     try {
       const [arrivals, history, snapshots] = await Promise.all([
@@ -693,43 +709,7 @@ export const subscribeSalaryRecords = (
     }
   };
 
-  run();
+  void run();
 
-  if (Platform.OS === "web") {
-    const unsubscribers = [
-      onSnapshot(
-        collection(db, "users", userId, "salaryArrivals"),
-        run,
-        onError,
-      ),
-      onSnapshot(
-        collection(db, "users", userId, "salaryHistory"),
-        run,
-        onError,
-      ),
-      onSnapshot(
-        collection(db, "users", userId, "salaryCycleSnapshots"),
-        run,
-        onError,
-      ),
-    ];
-
-    return {
-      remove() {
-        unsubscribers.forEach((unsubscribe) => unsubscribe());
-      },
-    };
-  }
-
-  const salaryTables = new Set([
-    "salary_arrivals",
-    "salary_history",
-    "salary_cycle_snapshots",
-  ]);
-
-  return SQLite.addDatabaseChangeListener((event) => {
-    if (salaryTables.has(event.tableName)) {
-      run();
-    }
-  });
+  return onTableChange(["salary_arrivals", "salary_history", "salary_cycle_snapshots"], run);
 };

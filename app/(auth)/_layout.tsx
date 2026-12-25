@@ -5,12 +5,13 @@ export default function AuthLayout() {
   return (
     <Stack
       screenOptions={{
-        animation: "fade",
+        animation: "slide_from_right",
         headerShown: false,
       }}
     >
       <Stack.Screen name="welcome" />
       <Stack.Screen name="login" />
+      <Stack.Screen name="signup" />
       <Stack.Screen
         name="user-type"
         options={{

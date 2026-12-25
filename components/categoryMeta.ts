@@ -17,6 +17,11 @@ export const CATEGORY_META: Record<string, CategoryMeta> = {
   Business: { icon: "briefcase", color: "#159665", tint: "#EAF7F0" },
   Cash: { icon: "cash", color: "#159665", tint: "#EAF7F0" },
   Commission: { icon: "trending-up", color: "#159665", tint: "#EAF7F0" },
+  Salary: { icon: "wallet", color: "#159665", tint: "#EAF7F0" },
+  "Additional Funds": { icon: "add-circle", color: "#159665", tint: "#EAF7F0" },
+  Bonus: { icon: "gift", color: "#C98200", tint: "#FFF5DF" },
+  Refund: { icon: "refresh-circle", color: "#2878E3", tint: "#EAF2FF" },
+  Transfer: { icon: "swap-horizontal", color: "#2878E3", tint: "#EAF2FF" },
   Other: { icon: "ellipsis-horizontal", color: "#7152F3", tint: "#F4F0FF" },
 };
 

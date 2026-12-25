@@ -13,7 +13,7 @@ import {
   Persistence,
 } from "firebase/auth";
 
-import { getFirestore } from "firebase/firestore";
+import { clearIndexedDbPersistence, type Firestore, getFirestore, initializeFirestore, persistentLocalCache, persistentMultipleTabManager, terminate } from "firebase/firestore";
 
 const firebaseConfig = {
   apiKey: "AIzaSyDdFP1deKKY4Qpopkclo9tDfaMIWG0NDBE",
@@ -52,4 +52,36 @@ try {
 
 export const auth = authInstance;
 
-export const db = getFirestore(app);
+const createFirestore = (): Firestore => {
+  try {
+    // Optional fields are often undefined; Firestore rejects them by default.
+    return initializeFirestore(app, {
+      ignoreUndefinedProperties: true,
+      // Browsers keep a copy, so opening the app downloads only what changed.
+      // Native apps already store everything in SQLite.
+      ...(Platform.OS === "web" && typeof indexedDB !== "undefined"
+        ? { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) }
+        : {}),
+    });
+  } catch {
+    // Already initialized, for example after a fast refresh.
+    return getFirestore(app);
+  }
+};
+
+export const db = createFirestore();
+
+/** Removes the browser copy after signing out, then restarts with a clean app. */
+export const clearBrowserCopy = async () => {
+  if (Platform.OS !== "web") return;
+
+  try {
+    await terminate(db);
+    await clearIndexedDbPersistence(db);
+  } catch (error) {
+    // Another open tab can still be using it.
+    console.log("Browser copy was not cleared:", error);
+  }
+
+  window.location.replace("/");
+};

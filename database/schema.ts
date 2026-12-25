@@ -17,6 +17,15 @@ CREATE TABLE IF NOT EXISTS app_meta (
   value TEXT
 );
 
+CREATE TABLE IF NOT EXISTS cloud_outbox (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  userId TEXT NOT NULL,
+  collection TEXT NOT NULL,
+  docId TEXT NOT NULL,
+  payload TEXT,
+  UNIQUE(userId, collection, docId)
+);
+
 CREATE TABLE IF NOT EXISTS user_profiles (
   userId TEXT PRIMARY KEY NOT NULL,
   email TEXT,

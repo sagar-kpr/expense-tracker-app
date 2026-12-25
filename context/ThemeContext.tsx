@@ -1,40 +1,18 @@
-// import { createContext, useContext, useState } from "react";
+import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
 
-// import { darkTheme, lightTheme } from "@/theme";
-
-// const ThemeContext = createContext<any>(null);
-
-// export const ThemeProvider = ({ children }: any) => {
-//   const [dark, setDark] = useState(false);
-
-//   const theme = dark ? darkTheme : lightTheme;
-
-//   return (
-//     <ThemeContext.Provider
-//       value={{
-//         dark,
-
-//         setDark,
-
-//         theme,
-//       }}
-//     >
-//       {children}
-//     </ThemeContext.Provider>
-//   );
-// };
-
-// export const useTheme = () => useContext(ThemeContext);
-
-import { createContext, useContext, useEffect, useState } from "react";
-
-import { darkTheme, lightTheme } from "@/theme";
+import { type AppTheme, darkTheme, lightTheme } from "@/theme";
 
 import { useAuth } from "@/context/AuthContext";
 
-const ThemeContext = createContext<any>(null);
+type ThemeContextValue = {
+  dark: boolean;
+  setDark: (dark: boolean | null) => void;
+  theme: AppTheme;
+};
 
-export const ThemeProvider = ({ children }: any) => {
+const ThemeContext = createContext<ThemeContextValue | null>(null);
+
+export const ThemeProvider = ({ children }: { children: ReactNode }) => {
   const { userData } = useAuth();
 
   const [darkOverride, setDarkOverride] = useState<boolean | null>(null);
@@ -88,4 +66,12 @@ export const ThemeProvider = ({ children }: any) => {
   );
 };
 
-export const useTheme = () => useContext(ThemeContext);
+export const useTheme = () => {
+  const context = useContext(ThemeContext);
+
+  if (!context) {
+    throw new Error("useTheme must be used inside ThemeProvider");
+  }
+
+  return context;
+};

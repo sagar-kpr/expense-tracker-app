@@ -19,14 +19,13 @@ import {
 
 import * as Google from "expo-auth-session/providers/google";
 
-import { auth } from "@/firebase";
+import { auth, clearBrowserCopy } from "@/firebase";
 import {
-  ensureLocalProfile,
-  ensureRemoteAccountRecord,
   saveProfile,
   subscribeLocalProfile,
   type UserProfile,
 } from "@/repositories/profileRepository";
+import { loadAccount, syncAccountInBackground } from "@/services/accountSession";
 import { useAmountVisibilityStore } from "@/store/useAmountVisibilityStore";
 
 type AuthContextType = {
@@ -77,22 +76,13 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           return;
         }
 
-        let localProfile = await ensureLocalProfile({
-          userId: firebaseUser.uid,
-          email: firebaseUser.email ?? "",
-          name: firebaseUser.displayName ?? "",
-        });
-
-        await ensureRemoteAccountRecord(firebaseUser.uid, {
-          email: firebaseUser.email ?? "",
-          displayName: firebaseUser.displayName ?? "",
-          syncMode: localProfile.syncMode ?? "local_only",
-        }, localProfile);
+        const localProfile = await loadAccount(firebaseUser);
 
         setUser(firebaseUser);
         setUserData(localProfile);
-
         setLoading(false);
+        // Never block startup on the network.
+        syncAccountInBackground(firebaseUser);
       } catch (error) {
         console.log("Auth listener error:", error);
         setLoading(false);
@@ -133,21 +123,10 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       const { id_token } = response.params;
       const credential = GoogleAuthProvider.credential(id_token);
       const result = await signInWithCredential(auth, credential);
-      let profile = await ensureLocalProfile({
-        userId: result.user.uid,
-        email: result.user.email ?? "",
-        name: result.user.displayName ?? "",
-      });
-
-      await ensureRemoteAccountRecord(result.user.uid, {
-        email: result.user.email ?? "",
-        displayName: result.user.displayName ?? "",
-        syncMode: profile.syncMode ?? "local_only",
-      }, profile);
+      const profile = await loadAccount(result.user);
 
       setUser(result.user);
       setUserData(profile);
-
     };
 
     signIn().catch((error) => console.log("Google sign-in error:", error));
@@ -164,17 +143,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   const loginWithEmail = async (email: string, password: string) => {
     const result = await signInWithEmailAndPassword(auth, email, password);
-    let profile = await ensureLocalProfile({
-      userId: result.user.uid,
-      email: result.user.email ?? email,
-      name: result.user.displayName ?? "",
-    });
-
-    await ensureRemoteAccountRecord(result.user.uid, {
-      email: result.user.email ?? email,
-      displayName: result.user.displayName ?? "",
-      syncMode: profile.syncMode ?? "local_only",
-    }, profile);
+    const profile = await loadAccount(result.user, email);
 
     setUser(result.user);
     setUserData(profile);
@@ -189,6 +158,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     resetAmountVisibility();
     setUser(null);
     setUserData(null);
+    await clearBrowserCopy();
   };
 
   return (

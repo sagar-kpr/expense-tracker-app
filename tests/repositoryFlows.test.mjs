@@ -7,6 +7,7 @@ import { createSqliteAdapter } from "./sqliteAdapter.mjs";
 
 globalThis.reviewDb = createSqliteAdapter();
 globalThis.remoteDeletes = [];
+globalThis.commits = [];
 const mocks = {
   "react-native": 'export const Platform = { OS: "ios" };',
   "expo-sqlite": 'export const openDatabaseAsync = async () => globalThis.reviewDb; export const addDatabaseChangeListener = () => ({remove(){}});',
@@ -14,15 +15,16 @@ const mocks = {
   "firebase/firestore": `
     export const doc = (...args) => args.slice(1).join('/');
     export const collection = doc;
-    export const getDoc = async () => ({exists: () => false});
+    export const getDoc = async (ref) => ({exists: () => Boolean(globalThis.remoteProfiles?.[ref]), data: () => globalThis.remoteProfiles?.[ref]});
     export const getDocs = async () => ({empty: true, docs: []});
+    export const getDocsFromServer = async (ref) => { if (globalThis.remoteOffline) throw new Error("offline"); const docs = globalThis.remoteDocs?.[ref] || []; return {empty: docs.length === 0, docs: docs.map((d) => ({id: d.id, ref: ref + "/" + d.id, data: () => d}))}; };
     export const setDoc = async () => {};
     export const deleteDoc = async (ref) => { globalThis.remoteDeletes.push(ref); };
     export const onSnapshot = () => () => {};
     export const orderBy = () => {};
     export const query = () => {};
     export const updateDoc = async () => {};
-    export const writeBatch = () => ({set(){}, delete(){}, async commit(){}});
+    export const writeBatch = () => { const ops = []; return {set(ref, data){ops.push({ref, data})}, delete(ref){ops.push({ref})}, async commit(){ if (globalThis.commitGate) await globalThis.commitGate; globalThis.commits.push(...ops); }}; };
   `,
 };
 registerHooks({ resolve(specifier, context, nextResolve) {
@@ -183,4 +185,95 @@ test("writes normalize paise and reject amounts too small or too large to repres
   assert.equal(result.expense.amount,1.01);
   for(const value of [0.001,1e100,Infinity,-1]) await assert.rejects(saveTransactionWithSalaryValidation({userId:"A",profile:business,transaction:transaction("invalid",value,new Date())}));
   assert.equal((await listExpenses("A")).length,1);
+});
+
+const { setProfileSyncMode, ensureLocalProfile } = await import("../repositories/profileRepository.ts");
+const { flushCloudOutbox } = await import("../repositories/cloudOutbox.ts");
+const { restoreAccountFromCloud } = await import("../repositories/cloudRestore.ts");
+const queued = async () => (await getLocalDatabase()).getAllAsync("SELECT * FROM cloud_outbox");
+const settle = async () => { for (let i = 0; i < 5; i += 1) { await flushCloudOutbox("A"); await new Promise(setImmediate); } };
+
+test("backup includes open salary cycles and existing expenses", async () => {
+  globalThis.commits = [];
+  await upsertExpense("A", transaction("before", 10, new Date()));
+  await setProfileSyncMode("A", "sync_enabled");
+  await settle();
+  const refs = globalThis.commits.map((item) => item.ref);
+  assert.ok(refs.includes("users/A/expenses/before"));
+  assert.ok(refs.some((ref) => ref.startsWith("users/A/salaryCycleSnapshots/")));
+  assert.equal((await queued()).length, 0);
+});
+
+test("offline saves return immediately, stay queued, and upload after reconnecting", async () => {
+  await setProfileSyncMode("A", "sync_enabled");
+  await settle();
+  globalThis.commits = [];
+  let reconnect;
+  globalThis.commitGate = new Promise((resolve) => { reconnect = resolve; });
+  await upsertExpense("A", transaction("one", 10, new Date()));
+  await upsertExpense("A", transaction("two", 20, new Date()));
+  await upsertExpense("A", transaction("one", 15, new Date()));
+  assert.equal((await listExpenses("A")).length, 2);
+  assert.equal((await queued()).length, 2);
+  assert.equal(globalThis.commits.length, 0);
+  reconnect();
+  globalThis.commitGate = undefined;
+  await settle();
+  assert.equal((await queued()).length, 0);
+  assert.equal(globalThis.commits.filter((item) => item.ref.endsWith("/one")).at(-1).data.amount, 15);
+});
+
+test("a new device restores its backup, retries after a failure, and restores only once", async () => {
+  const snapshot = buildSalaryCycleSnapshot({ profile, cycleStart: start, referenceDate: start });
+  globalThis.remoteProfiles = { "users/N": { email: "n@example.com", onboarding: true, type: "salary", syncMode: "sync_enabled" } };
+  globalThis.remoteDocs = {
+    "users/N/expenses": [transaction("cloud", 75, new Date())],
+    "users/N/salaryHistory": [{ id: "h", salary: 42000, salaryDate: 5, effectiveFromMs: 1, createdAtMs: 1 }],
+    "users/N/salaryCycleSnapshots": [{ ...snapshot }],
+  };
+  await ensureLocalProfile({ userId: "N", email: "n@example.com" });
+  globalThis.remoteOffline = true;
+  await assert.rejects(restoreAccountFromCloud("N"));
+  globalThis.remoteOffline = false;
+  assert.equal(await restoreAccountFromCloud("N"), true);
+  assert.equal((await listExpenses("N"))[0].amount, 75);
+  assert.equal((await listSalarySnapshots("N")).length, 1);
+  assert.equal((await getLocalProfile("N")).salary, 42000);
+  assert.equal(await restoreAccountFromCloud("N"), false);
+  globalThis.remoteProfiles = undefined;
+});
+
+test("a new device without a backup asks for the salary again", async () => {
+  globalThis.remoteProfiles = { "users/L": { email: "l@example.com", onboarding: true, type: "salary", syncMode: "local_only" } };
+  assert.equal((await ensureLocalProfile({ userId: "L", email: "l@example.com" })).onboarding, false);
+  assert.equal(await restoreAccountFromCloud("L"), false);
+  globalThis.remoteProfiles = undefined;
+});
+
+const { saveTransactionsInBulk } = await import("../services/salaryBalance.ts");
+const { deletePendingTransactions } = await import("../repositories/pendingTransactionRepository.ts");
+
+test("bulk approval follows the balance and cycle rules, and is safe to retry", async () => {
+  await upsertExpense("A", transaction("old", 49000, new Date(2026, 9, 1)));
+  const items = [
+    transaction("big", 5000, new Date(2026, 9, 9, 10)),
+    transaction("small", 900, new Date(2026, 9, 9, 9)),
+    transaction("bonus", 4500, new Date(2026, 9, 9, 11), "income"),
+    transaction("previous", 10, new Date(2026, 7, 1)),
+    transaction("broken", 0, new Date(2026, 9, 9)),
+    transaction("late", 300, new Date(2026, 9, 9, 11)),
+  ];
+  const first = await saveTransactionsInBulk({ userId: "A", profile, transactions: items });
+  assert.deepEqual([...first.savedIds].sort(), ["bonus", "late", "small"].sort());
+  assert.deepEqual(Object.fromEntries(first.skipped.map((item) => [item.id, item.reason])), { big: "low-balance", previous: "closed-cycle", broken: "invalid" });
+  await saveTransactionsInBulk({ userId: "A", profile, transactions: items });
+  assert.equal((await listExpenses("A")).length, 4);
+});
+
+test("bulk delete removes only the chosen reviews of this account", async () => {
+  for (const id of ["one", "two", "three"]) await upsertPendingTransaction("A", transaction(id, 5, new Date()));
+  await upsertPendingTransaction("B", transaction("one", 5, new Date()));
+  await deletePendingTransactions("A", ["one", "two"]);
+  assert.deepEqual((await listPendingTransactions("A")).map((item) => item.id), ["three"]);
+  assert.equal((await listPendingTransactions("B")).length, 1);
 });

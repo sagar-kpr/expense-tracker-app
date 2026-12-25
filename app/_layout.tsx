@@ -4,7 +4,9 @@ import "@/utils/ensureTextInputFocusCompat";
 import { router, Stack, useSegments } from "expo-router";
 
 import { useEffect } from "react";
+import { Platform } from "react-native";
 
+import { StatusBar } from "expo-status-bar";
 import * as SplashScreen from "expo-splash-screen";
 
 import "react-native-reanimated";
@@ -16,10 +18,18 @@ import {
 } from "react-native-safe-area-context";
 
 import { AuthProvider, useAuth } from "@/context/AuthContext";
+import { ExpenseProvider } from "@/context/ExpenseContext";
 import { PendingTransactionProvider } from "@/context/PendingTransactionContext";
 
-import { ThemeProvider } from "@/context/ThemeContext";
+import { SalaryProvider } from "@/context/SalaryContext";
+import { ThemeProvider, useTheme } from "@/context/ThemeContext";
+import BillReminderHost from "@/features/planner/BillReminderHost";
+import TransactionSheet from "@/features/transactions/TransactionSheet";
+import Intro from "@/features/intro/Intro";
+import { useIntro } from "@/store/useIntro";
 import { useOnboardingStore } from "@/store/useOnboardingStore";
+import CelebrationHost from "@/ui/CelebrationHost";
+import { usePlanningStore } from "@/store/usePlanningStore";
 
 SplashScreen.preventAutoHideAsync();
 SplashScreen.setOptions({
@@ -27,7 +37,12 @@ SplashScreen.setOptions({
   fade: true,
 });
 
+const allowedStandaloneScreens = ["privacy", "pending-transactions", "planner", "category", "report"];
+
 function RootNavigator() {
+  const { theme, dark } = useTheme();
+  const introDone = useIntro((state) => state.done);
+  const loadPlanning = usePlanningStore((state) => state.load);
   const { user, userData, loading } = useAuth();
   const showSuccess = useOnboardingStore((state) => state.showSuccess);
 
@@ -36,7 +51,10 @@ function RootNavigator() {
   const inAuthGroup = segments?.[0] === "(auth)";
   const inTabsGroup = segments?.[0] === "(tabs)";
   const currentScreen = inAuthGroup || inTabsGroup ? segments?.[1] : segments?.[0];
-  const allowedStandaloneScreens = ["privacy", "pending-transactions"];
+
+  useEffect(() => {
+    void loadPlanning(user?.uid ?? null);
+  }, [loadPlanning, user?.uid]);
 
   useEffect(() => {
     if (loading) {
@@ -98,12 +116,21 @@ function RootNavigator() {
   ]);
 
   return (
+    <>
     <Stack
       screenOptions={{
+        animation: "slide_from_right",
+        contentStyle: { backgroundColor: theme.background },
         headerShown: false,
         title: "Expense Tracker",
       }}
     />
+    {user && userData?.onboarding ? <TransactionSheet /> : null}
+    {Platform.OS !== "web" ? <BillReminderHost ready={!loading} /> : null}
+    <CelebrationHost />
+    <Intro ready={!loading} revealColor={!loading && !user ? null : theme.background} />
+    <StatusBar style={!introDone || dark || ["login", "welcome"].includes(currentScreen || "") ? "light" : "dark"} />
+    </>
   );
 }
 
@@ -118,11 +145,15 @@ export default function RootLayout() {
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider initialMetrics={initialWindowMetrics}>
         <AuthProvider>
-          <PendingTransactionProvider>
-            <ThemeProvider>
-              <RootNavigator />
-            </ThemeProvider>
-          </PendingTransactionProvider>
+          <ExpenseProvider>
+            <SalaryProvider>
+              <PendingTransactionProvider>
+                <ThemeProvider>
+                  <RootNavigator />
+                </ThemeProvider>
+              </PendingTransactionProvider>
+            </SalaryProvider>
+          </ExpenseProvider>
         </AuthProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>

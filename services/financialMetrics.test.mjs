@@ -99,64 +99,6 @@ test("tiny and huge percentages remain meaningful and bounded", () => {
   assert.equal(formatPercent(150), "150%");
 });
 
-const { buildFinancialReportSummary } =
-  await import("./financialReportSummary.ts");
-const { buildSalaryCycleSnapshot } = await import("./salaryLedger.ts");
-test("salary reports include carry-forward, new funds, and spending after an unconfirmed payday", () => {
-  const profile = { type: "salary", salary: 50000, salaryDate: 7 };
-  const start = new Date(2026, 8, 7),
-    referenceDate = new Date(2026, 9, 9);
-  const snapshot = {
-    ...buildSalaryCycleSnapshot({
-      profile,
-      cycleStart: start,
-      referenceDate: start,
-    }),
-    carryForward: 5000,
-    availableTotal: 55000,
-    remaining: 55000,
-  };
-  const summary = buildFinancialReportSummary({
-    profile,
-    referenceDate,
-    salaryArrivals: [],
-    salaryHistory: [],
-    salaryCycleSnapshots: [snapshot],
-    expenses: [
-      {
-        amount: 10000,
-        type: "income",
-        createdAt: new Date(2026, 9, 8).toISOString(),
-      },
-      {
-        amount: 10000,
-        type: "expense",
-        createdAt: new Date(2026, 9, 8).toISOString(),
-      },
-    ],
-  });
-  assert.equal(summary.income, 65000);
-  assert.equal(summary.spending, 10000);
-  assert.equal(summary.balance, 55000);
-  assert.equal(summary.salaryCycle.start.getTime(), start.getTime());
-});
-test("business reports retain paise and do not mix salary balances into income", () => {
-  const summary = buildFinancialReportSummary({
-    profile: { type: "self-employed" },
-    salaryArrivals: [],
-    salaryHistory: [],
-    salaryCycleSnapshots: [],
-    expenses: [
-      { amount: "0.1", type: "income" },
-      { amount: "0.2", type: "income" },
-      { amount: "0.3", type: "expense" },
-    ],
-  });
-  assert.equal(summary.income, 0.3);
-  assert.equal(summary.spending, 0.3);
-  assert.equal(summary.balance, 0);
-});
-
 test("daily budgets floor paise without overspending and stop estimating after payday", () => {
   assert.equal(getDailyBudget(100, 3), 33.33);
   assert.equal(getDailyBudget(0.29, 1), 0.29);

@@ -1,345 +1,57 @@
-// import { Pressable, Text, View } from "react-native";
+import { useRouter } from "expo-router";
+import { useState } from "react";
+import { StyleSheet, Text, View } from "react-native";
+import Animated, { FadeIn, FadeInDown } from "react-native-reanimated";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-// import { router } from "expo-router";
+import CategoryRing from "@/features/auth/CategoryRing";
+import { INTRO_BACKGROUND } from "@/features/intro/Intro";
+import { useIntro } from "@/store/useIntro";
+import { Button, PressableScale } from "@/ui";
+import Logo from "@/ui/Logo";
 
-// export default function WelcomeScreen() {
-//   return (
-//     <View
-//       style={{
-//         flex: 1,
-//         backgroundColor: "#F5F5F5",
-//         paddingHorizontal: 28,
-//         justifyContent: "center",
-//       }}
-//     >
-//       <View>
-//         <Text
-//           style={{
-//             fontSize: 44,
-//             fontWeight: "800",
-//             color: "#111",
-//             lineHeight: 52,
-//           }}
-//         >
-//           Expense{"\n"}
-//           <Text
-//             style={{
-//               color: "#159B7D",
-//             }}
-//           >
-//             Tracker
-//           </Text>
-//         </Text>
-
-//         <Text
-//           style={{
-//             fontSize: 18,
-//             color: "#666",
-//             marginTop: 18,
-//             lineHeight: 28,
-//           }}
-//         >
-//           Track Simply, Live Freely
-//         </Text>
-
-//         <Text
-//           style={{
-//             fontSize: 15,
-//             color: "#888",
-//             marginTop: 30,
-//             lineHeight: 24,
-//           }}
-//         >
-//           A minimal and smart expense tracker for salary and self-employed
-//           people.
-//         </Text>
-
-//         <View
-//           style={{
-//             marginTop: 35,
-//             gap: 18,
-//           }}
-//         >
-//           {[
-//             "Quick Add Expense",
-//             "Smart Categories",
-//             "Salary Cycle View",
-//             "Beautiful Analytics",
-//           ].map((item) => (
-//             <View
-//               key={item}
-//               style={{
-//                 flexDirection: "row",
-//                 alignItems: "center",
-//               }}
-//             >
-//               <View
-//                 style={{
-//                   width: 10,
-//                   height: 10,
-//                   borderRadius: 999,
-//                   backgroundColor: "#159B7D",
-//                   marginRight: 12,
-//                 }}
-//               />
-
-//               <Text
-//                 style={{
-//                   fontSize: 15,
-//                   color: "#444",
-//                   fontWeight: "500",
-//                 }}
-//               >
-//                 {item}
-//               </Text>
-//             </View>
-//           ))}
-//         </View>
-//       </View>
-
-//       <Pressable
-//         onPress={() => router.push("/(auth)/login")}
-//         style={{
-//           backgroundColor: "#159B7D",
-//           paddingVertical: 18,
-//           borderRadius: 20,
-//           marginTop: 60,
-//         }}
-//       >
-//         <Text
-//           style={{
-//             color: "white",
-//             textAlign: "center",
-//             fontSize: 18,
-//             fontWeight: "700",
-//           }}
-//         >
-//           Get Started
-//         </Text>
-//       </Pressable>
-//     </View>
-//   );
-// }
-
-import { Platform, Pressable, Text, View } from "react-native";
-
-import { router } from "expo-router";
-
-import Animated, {
-  FadeIn,
-  FadeInDown,
-  FadeInUp,
-} from "react-native-reanimated";
-
-import * as Haptics from "expo-haptics";
+const rise = (delay: number) => FadeInDown.delay(delay).springify().damping(19).stiffness(160);
 
 export default function WelcomeScreen() {
-  const features = [
-    "✓ Auto-detect Bank SMS",
-    "✓ Track Income & Expenses",
-    "✓ Secure Cloud Sync",
-    "✓ Smart Categories",
-    "✓ Powerful Analytics",
-    "✓ Budget & Cash Flow Tracking",
-  ];
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const [stage, setStage] = useState({ width: 0, height: 0 });
+  const introDone = useIntro((state) => state.done);
+
+  if (!introDone) return <View style={styles.screen} />;
 
   return (
-    <View
-      style={{
-        flex: 1,
-
-        backgroundColor: "#F5F5F5",
-
-        paddingHorizontal: 28,
-
-        justifyContent: "center",
-
-        overflow: "hidden",
-      }}
-    >
-      {/* <View
-        style={{
-          position: "absolute",
-
-          width: 260,
-
-          height: 260,
-
-          borderRadius: 999,
-
-          backgroundColor: "#159B7D10",
-
-          top: -80,
-
-          right: -80,
-        }}
-      />
-
-      <View
-        style={{
-          position: "absolute",
-
-          width: 180,
-
-          height: 180,
-
-          borderRadius: 999,
-
-          backgroundColor: "#159B7D08",
-
-          bottom: -50,
-
-          left: -40,
-        }}
-      /> */}
-
-      <View>
-        <Animated.Text
-          entering={FadeInUp.duration(450)}
-          style={{
-            fontSize: 46,
-
-            fontWeight: "800",
-
-            color: "#111",
-
-            lineHeight: 56,
-
-            letterSpacing: 0,
-          }}
-        >
-          Expense{"\n"}
-          <Text
-            style={{
-              color: "#159B7D",
-            }}
-          >
-            Tracker
-          </Text>
-        </Animated.Text>
-
-        <Animated.Text
-          entering={FadeInUp.delay(80).duration(450)}
-          style={{
-            fontSize: 19,
-
-            color: "#555",
-
-            marginTop: 20,
-
-            lineHeight: 30,
-
-            fontWeight: "600",
-          }}
-        >
-          Track Simply, Live Freely
-        </Animated.Text>
-
-        <Animated.Text
-          entering={FadeInUp.delay(140).duration(450)}
-          style={{
-            fontSize: 15,
-
-            color: "#5F6B6D",
-
-            marginTop: 28,
-
-            lineHeight: 25,
-          }}
-        >
-          Manage your income, expenses, and savings with ease. Built for
-          salaried professionals and business owners.
-        </Animated.Text>
-
-        <View
-          style={{
-            marginTop: 42,
-            gap: 18,
-          }}
-        >
-          {features.map((item, index) => (
-            <Animated.View
-              key={item}
-              entering={FadeInDown.delay(180 + index * 70).duration(450)}
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-              }}
-            >
-              <View
-                style={{
-                  width: 11,
-                  height: 11,
-                  borderRadius: 999,
-                  backgroundColor: "#159B7D",
-                  marginRight: 14,
-                }}
-              />
-
-              <Text
-                style={{
-                  fontSize: 15,
-                  color: "#444",
-                  fontWeight: "600",
-                }}
-              >
-                {item}
-              </Text>
-            </Animated.View>
-          ))}
+    <View style={[styles.screen, { paddingBottom: insets.bottom + 20, paddingTop: insets.top + 20 }]}>
+      <View style={styles.frame}>
+        <Animated.View entering={FadeIn.duration(350)} style={styles.brand}>
+          <Logo accent="#3EE0B0" background={INTRO_BACKGROUND} color="#FFFFFF" size={34} />
+          <Text style={styles.brandText}>Expense Tracker</Text>
+        </Animated.View>
+        <View onLayout={(event) => setStage(event.nativeEvent.layout)} style={styles.stage}>
+          {stage.height > 0 ? <CategoryRing size={Math.min(stage.width, stage.height - 12, 352)} /> : null}
         </View>
+        <Animated.Text accessibilityRole="header" entering={rise(160)} style={styles.title}>Every rupee,{"\n"}accounted for.</Animated.Text>
+        <Animated.Text entering={rise(230)} style={styles.text}>See where your money goes, without the paperwork.</Animated.Text>
+        <Animated.View entering={rise(310)}>
+          <PressableScale accessibilityLabel="Create account" onPress={() => router.push("/(auth)/signup")} style={styles.primary}><Text style={styles.primaryText}>Create account</Text></PressableScale>
+        </Animated.View>
+        <Animated.View entering={rise(380)}>
+          <Button label="Log in" onPress={() => router.push("/(auth)/login")} style={styles.secondary} />
+        </Animated.View>
       </View>
-
-      <Animated.View entering={FadeIn.delay(260).duration(450)}>
-        <Pressable
-          onPress={() => {
-            if (Platform.OS !== "web") {
-              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-            }
-
-            router.push("/(auth)/login");
-          }}
-          style={{
-            backgroundColor: "#159B7D",
-
-            paddingVertical: 18,
-
-            borderRadius: 22,
-
-            marginTop: 65,
-
-            shadowColor: "#159B7D",
-
-            shadowOpacity: 0.28,
-
-            shadowRadius: 18,
-
-            shadowOffset: {
-              width: 0,
-
-              height: 10,
-            },
-
-            elevation: 10,
-          }}
-        >
-          <Text
-            style={{
-              color: "white",
-
-              textAlign: "center",
-
-              fontSize: 18,
-
-              fontWeight: "800",
-
-              letterSpacing: 0.3,
-            }}
-          >
-            Get Started
-          </Text>
-        </Pressable>
-      </Animated.View>
     </View>
   );
 }
+
+const styles = StyleSheet.create({
+  screen: { backgroundColor: INTRO_BACKGROUND, flex: 1, paddingHorizontal: 24 },
+  frame: { alignSelf: "center", flex: 1, maxWidth: 520, width: "100%" },
+  brand: { alignItems: "center", flexDirection: "row", gap: 10 },
+  brandText: { color: "#FFFFFF", fontSize: 17, fontWeight: "800", letterSpacing: -0.3 },
+  stage: { alignItems: "center", flex: 1, justifyContent: "center", minHeight: 0 },
+  title: { color: "#FFFFFF", fontSize: 36, fontWeight: "800", letterSpacing: -1.3, lineHeight: 41 },
+  text: { color: "rgba(255,255,255,0.76)", fontSize: 16, lineHeight: 24, marginBottom: 24, marginTop: 10 },
+  primary: { alignItems: "center", backgroundColor: "#C9F26B", borderRadius: 18, justifyContent: "center", minHeight: 56 },
+  primaryText: { color: "#0A2E26", fontSize: 16, fontWeight: "800" },
+  secondary: { backgroundColor: "rgba(255,255,255,0.1)", marginTop: 10 },
+});

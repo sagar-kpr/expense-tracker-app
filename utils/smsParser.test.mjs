@@ -89,3 +89,34 @@ test("replays within seven seconds are duplicates, but a later identical payment
   assert.equal(isRecentSmsDuplicate("different-reference", pending, now + 1000), false);
   assert.equal(isRecentSmsDuplicate("same-message", pending, now + 7001), false);
 });
+
+test("reads common Indian bank formats", async () => {
+  const cases = [
+    ["INR 450.00 spent on HDFC Bank Card xx1234 at SWIGGY", "expense", 450, "Food"],
+    ["Rs 200 paid to Ravi via UPI", "expense", 200, "Other"],
+    ["Rs.300 sent from Kotak Bank AC X123 to abc@upi", "expense", 300, "Other"],
+    ["Received Rs 900 in your Kotak Bank AC X12 from Ravi", "income", 900, "Cash"],
+    ["A/c 1234 debited by 500.00 on 25Dec. Avl Bal Rs 2,000", "expense", 500, "Other"],
+    ["Rs 80 debited at Coca Cola store", "expense", 80, "Other"],
+    ["Rs 150 debited for Ola ride", "expense", 150, "Travel"],
+    ["Avl Bal INR 9,000. INR 75 debited from A/c X1", "expense", 75, "Other"],
+  ];
+  for (const [body, type, amount, category] of cases) {
+    const { transaction } = await parseSmsMessageResult({ body, senderId: "AD-HDFCBK" }, "sms-auto");
+    assert.deepEqual([transaction?.type, transaction?.amount, transaction?.category], [type, amount, category], body);
+  }
+});
+
+test("ignores messages that are not completed transactions", async () => {
+  for (const body of [
+    "Rs 999 will be debited on 28Dec for Netflix autopay",
+    "123456 is your OTP for payment of Rs 999 to be paid at Amazon via card",
+    "Your credit card bill of Rs 1200 is due on 5 Jan",
+    "Transaction of Rs 500 on your card declined",
+    "Ravi has requested Rs 500 on UPI",
+    "Get Rs 100 cashback on your next order",
+    "Payment of Rs 5000 received towards your credit card",
+  ]) {
+    assert.equal((await parseSmsMessageResult({ body, senderId: "AD-BANK" }, "sms-auto")).transaction, null, body);
+  }
+});

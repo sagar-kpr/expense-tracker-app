@@ -1,4 +1,3 @@
-import * as SQLite from "expo-sqlite";
 import {
     collection,
     deleteDoc,
@@ -9,11 +8,14 @@ import {
     query,
     setDoc,
     updateDoc,
+    writeBatch,
 } from "firebase/firestore";
 import { Platform } from "react-native";
 
+import { onTableChange } from "@/database/changes";
 import { getLocalDatabase } from "@/database/localDb";
 import { db } from "@/firebase";
+import { queueCloudOperations } from "@/repositories/cloudOutbox";
 import {
     ensureLocalProfile,
     getLocalProfile,
@@ -88,7 +90,10 @@ export const upsertPendingTransaction = async (
     await setDoc(
       docRef,
       {
+        ...transaction,
+        id: docRef.id,
         userId,
+        createdAt: transaction.createdAt || new Date().toISOString(),
       },
       { merge: true },
     );
@@ -152,21 +157,9 @@ export const upsertPendingTransaction = async (
   const profile = existingProfile || (await getLocalProfile(userId));
 
   if (profile?.syncMode === "sync_enabled") {
-    const docRef = transaction.id
-      ? doc(db, "users", userId, "pendingTransactions", transaction.id)
-      : doc(collection(db, "users", userId, "pendingTransactions"));
-
-    await setDoc(
-      docRef,
-      {
-        ...transactionToPersist,
-        id: docRef.id,
-        userId,
-      },
-      { merge: true },
-    );
-
-    payload.id = docRef.id;
+    await queueCloudOperations(userId, [
+      { collection: "pendingTransactions", id: transaction.id, payload },
+    ]);
   }
 
   return payload;
@@ -188,7 +181,36 @@ export const deletePendingTransaction = async (userId: string, id: string) => {
   const profile = await getLocalProfile(userId);
 
   if (profile?.syncMode === "sync_enabled") {
-    await deleteDoc(doc(db, "users", userId, "pendingTransactions", id));
+    await queueCloudOperations(userId, [
+      { collection: "pendingTransactions", id },
+    ]);
+  }
+};
+
+export const deletePendingTransactions = async (userId: string, ids: string[]) => {
+  if (ids.length === 0) return;
+
+  if (Platform.OS === "web") {
+    for (let start = 0; start < ids.length; start += 400) {
+      const batch = writeBatch(db);
+      ids
+        .slice(start, start + 400)
+        .forEach((id) => batch.delete(doc(db, "users", userId, "pendingTransactions", id)));
+      await batch.commit();
+    }
+    return;
+  }
+
+  const dbx = await getLocalDatabase();
+
+  await dbx.withExclusiveTransactionAsync(async (txn) => {
+    for (const id of ids) {
+      await txn.runAsync("DELETE FROM pending_transactions WHERE id = ? AND userId = ?", id, userId);
+    }
+  });
+
+  if ((await getLocalProfile(userId))?.syncMode === "sync_enabled") {
+    await queueCloudOperations(userId, ids.map((id) => ({ collection: "pendingTransactions", id })));
   }
 };
 
@@ -243,15 +265,13 @@ export const updatePendingTransaction = async (
   const profile = await getLocalProfile(userId);
 
   if (profile?.syncMode === "sync_enabled") {
-    await setDoc(
-      doc(db, "users", userId, "pendingTransactions", id),
+    await queueCloudOperations(userId, [
       {
-        ...nextToPersist,
+        collection: "pendingTransactions",
         id,
-        userId,
+        payload: { ...nextToPersist, id, userId },
       },
-      { merge: true },
-    );
+    ]);
   }
 };
 
@@ -289,9 +309,5 @@ export const subscribePendingTransactions = (
 
   run();
 
-  return SQLite.addDatabaseChangeListener((event) => {
-    if (event.tableName === "pending_transactions") {
-      run();
-    }
-  });
+  return onTableChange(["pending_transactions"], run);
 };

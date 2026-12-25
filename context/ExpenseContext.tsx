@@ -44,6 +44,11 @@ type ExpenseContextType = {
     description: string,
     category?: string,
     type?: "income" | "expense",
+    date?: Date,
+  ) => Promise<TransactionSaveResult>;
+  updateExpense: (
+    expense: Expense,
+    changes: Pick<Expense, "amount" | "category" | "description">,
   ) => Promise<TransactionSaveResult>;
   addExpenseWithFunds: (input: {
     amount: string;
@@ -147,6 +152,7 @@ export const ExpenseProvider = ({ children }: { children: ReactNode }) => {
     description: string,
     category = "Other",
     type: "income" | "expense" = "expense",
+    date = new Date(),
   ): Promise<TransactionSaveResult> => {
     if (!user?.uid) {
       throw new Error("Sign in before saving a transaction.");
@@ -167,9 +173,27 @@ export const ExpenseProvider = ({ children }: { children: ReactNode }) => {
       description,
       category,
       type,
-      createdAt: new Date().toISOString(),
+      createdAt: date.toISOString(),
       updatedAt: Date.now(),
       },
+      userId: user.uid,
+    });
+  };
+
+  const updateExpense: ExpenseContextType["updateExpense"] = async (
+    expense,
+    changes,
+  ) => {
+    if (!user?.uid) {
+      throw new Error("Sign in before saving a transaction.");
+    }
+
+    const { userId: _userId, ...current } = expense;
+
+    return saveTransactionWithSalaryValidation({
+      expenses,
+      profile: userData || {},
+      transaction: { ...current, ...changes, updatedAt: Date.now() },
       userId: user.uid,
     });
   };
@@ -244,6 +268,7 @@ export const ExpenseProvider = ({ children }: { children: ReactNode }) => {
         loading,
         addExpense,
         addExpenseWithFunds,
+        updateExpense,
         deleteExpense,
       }}
     >

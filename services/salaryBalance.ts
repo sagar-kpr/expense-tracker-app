@@ -150,6 +150,72 @@ export const saveTransactionWithSalaryValidation = async ({
     };
   });
 
+export type BulkSkipReason = "closed-cycle" | "low-balance" | "invalid";
+export type BulkSaveResult = { savedIds: string[]; skipped: { id: string; reason: BulkSkipReason }[] };
+
+/**
+ * Saves many transactions with one read and one write. It applies the same rules
+ * as saving them one by one, and reports the ones it leaves out.
+ */
+export const saveTransactionsInBulk = async ({
+  profile,
+  transactions,
+  userId,
+}: {
+  profile: SalaryProfileLike & { type?: string };
+  transactions: Omit<ExpenseRecord, "userId">[];
+  userId: string;
+}): Promise<BulkSaveResult> =>
+  withUserTransactionLock(userId, async () => {
+    const skipped: BulkSaveResult["skipped"] = [];
+    const valid: Omit<ExpenseRecord, "userId">[] = [];
+
+    for (const transaction of transactions) {
+      try {
+        valid.push({ ...transaction, amount: normalizeMoneyInput(transaction.amount) });
+      } catch {
+        skipped.push({ id: transaction.id, reason: "invalid" });
+      }
+    }
+
+    let accepted = valid;
+
+    if (profile.type === "salary" && valid.length > 0) {
+      const ids = new Set(valid.map((item) => item.id));
+      const balance = await getSalaryBalanceState({
+        expenses: (await listExpenses(userId)).filter((item) => !ids.has(item.id)),
+        profile,
+        userId,
+      });
+      const time = (item: ExpenseLike) => getExpenseCreatedAtDate(item.createdAt)?.getTime() || 0;
+      let remaining = balance.cycle.remaining;
+      accepted = [];
+
+      // Money in first, so it can cover the expenses; then oldest first.
+      const ordered = [...valid].sort(
+        (left, right) => Number(right.type === "income") - Number(left.type === "income") || time(left) - time(right),
+      );
+
+      for (const item of ordered) {
+        if (!isTransactionInOpenSalaryCycle(item, balance)) {
+          skipped.push({ id: item.id, reason: "closed-cycle" });
+        } else if (item.type === "income") {
+          remaining = addMoney(remaining, item.amount);
+          accepted.push(item);
+        } else if (getExpenseShortfall({ expenseAmount: item.amount, remaining }).shortfall > 0) {
+          skipped.push({ id: item.id, reason: "low-balance" });
+        } else {
+          remaining = addMoney(remaining, -item.amount);
+          accepted.push(item);
+        }
+      }
+    }
+
+    await upsertExpenses(userId, accepted);
+
+    return { savedIds: accepted.map((item) => item.id), skipped };
+  });
+
 export const saveExpenseWithAdditionalFunds = async ({
   additionalFunds,
   category = "Other",

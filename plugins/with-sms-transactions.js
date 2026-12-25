@@ -135,8 +135,6 @@ class SmsTransactionModule(private val reactContext: ReactApplicationContext) :
         .putString(RECENT_MESSAGES_KEY, recentMessages.toString())
         .commit()
 
-      emitSmsReceived(body, sender)
-
       val pendingMessages = try {
         JSONArray(prefs.getString(PREFS_KEY, "[]"))
       } catch (_: Exception) {
@@ -148,6 +146,9 @@ class SmsTransactionModule(private val reactContext: ReactApplicationContext) :
         put("senderId", sender)
       })
       prefs.edit().putString(PREFS_KEY, pendingMessages.toString()).commit()
+
+      // Queue first, so the app can clear the queue after handling this event.
+      emitSmsReceived(body, sender)
 
       showTransactionNotificationIfNeeded(context, body)
     }

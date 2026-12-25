@@ -4,15 +4,15 @@ import {
   collection,
   deleteDoc,
   doc,
-  getDocs,
+  getDocsFromServer,
   writeBatch,
-  setDoc,
 } from "firebase/firestore";
 
 import { db } from "@/firebase";
 import { getLocalDatabase } from "@/database/localDb";
 import { getLocalProfile } from "@/repositories/profileRepository";
 import { listExpenses } from "@/repositories/expenseRepository";
+import { backUpPlanning, planningKey } from "@/repositories/planningRepository";
 import { listPendingTransactions } from "@/repositories/pendingTransactionRepository";
 import {
   listSalaryArrivals,
@@ -21,11 +21,11 @@ import {
   upsertSalaryHistory,
   upsertSalarySnapshot,
 } from "@/repositories/salaryRepository";
-import { mirrorProfileMetadataToRemote } from "@/repositories/profileRepository";
+import { clearCloudOutbox, queueCloudOperations } from "@/repositories/cloudOutbox";
 import { createId } from "@/repositories/shared";
 
 const deleteCollectionInBatches = async (path: string) => {
-  const snapshot = await getDocs(collection(db, path));
+  const snapshot = await getDocsFromServer(collection(db, path));
 
   if (snapshot.empty) {
     return;
@@ -71,42 +71,30 @@ export const exportAccountData = async (uid: string) => {
   };
 };
 
-const writeCollection = async (
-  userId: string,
-  collectionName: string,
-  items: Array<Record<string, unknown> & { id?: string }>,
-) => {
-  await Promise.all(
-    items.map((item) =>
-      setDoc(
-        doc(db, "users", userId, collectionName, String(item.id || createId())),
-        {
-          ...item,
-          userId,
-        },
-        { merge: true },
-      ),
-    ),
-  );
-};
-
-export const uploadLocalAccountToFirestore = async (uid: string) => {
-  const { expenses, pending, profile, salaryArrivals, salaryCycleSnapshots, salaryHistory } =
+/** Queues every local record, so enabling backup also works offline. */
+export const queueLocalAccountBackup = async (uid: string) => {
+  const { expenses, pending, salaryArrivals, salaryCycleSnapshots, salaryHistory } =
     await exportAccountData(uid);
+  const toOperations = (
+    collectionName: string,
+    items: ({ id: string } & object)[],
+  ) =>
+    items.map((item) => ({
+      collection: collectionName,
+      id: item.id,
+      payload: { ...item, userId: uid } as Record<string, unknown>,
+    }));
 
-  if (profile) {
-    await mirrorProfileMetadataToRemote(uid, {
-      ...profile,
-      syncMode: "sync_enabled",
-    });
-  }
+  void backUpPlanning(uid).catch((error) => {
+    console.log("Planning backup will retry later:", error);
+  });
 
-  await Promise.all([
-    writeCollection(uid, "expenses", expenses),
-    writeCollection(uid, "pendingTransactions", pending),
-    writeCollection(uid, "salaryHistory", salaryHistory),
-    writeCollection(uid, "salaryArrivals", salaryArrivals),
-    writeCollection(uid, "salaryCycleSnapshots", salaryCycleSnapshots),
+  await queueCloudOperations(uid, [
+    ...toOperations("expenses", expenses),
+    ...toOperations("pendingTransactions", pending),
+    ...toOperations("salaryHistory", salaryHistory),
+    ...toOperations("salaryArrivals", salaryArrivals),
+    ...toOperations("salaryCycleSnapshots", salaryCycleSnapshots),
   ]);
 };
 
@@ -118,12 +106,14 @@ export const clearLocalAccountData = async (uid: string, preserveProfile = false
   const dbx = await getLocalDatabase();
   const profile = preserveProfile ? await getLocalProfile(uid) : null;
   await dbx.withExclusiveTransactionAsync(async (txn) => {
+    await txn.runAsync("DELETE FROM cloud_outbox WHERE userId = ?", uid);
     await txn.runAsync("DELETE FROM salary_cycle_snapshots WHERE userId = ?", uid);
     await txn.runAsync("DELETE FROM salary_arrivals WHERE userId = ?", uid);
     await txn.runAsync("DELETE FROM salary_history WHERE userId = ?", uid);
     await txn.runAsync("DELETE FROM pending_transactions WHERE userId = ?", uid);
     await txn.runAsync("DELETE FROM expenses WHERE userId = ?", uid);
     if (!preserveProfile) {
+      await txn.runAsync("DELETE FROM app_meta WHERE key = ?", planningKey(uid));
       await txn.runAsync("DELETE FROM user_profiles WHERE userId = ?", uid);
     }
   });
@@ -144,6 +134,11 @@ export const clearLocalAccountData = async (uid: string, preserveProfile = false
 };
 
 export const deleteRemoteAccountData = async (uid: string, preserveProfile = false) => {
+  if (Platform.OS !== "web") {
+    // Queued uploads must not recreate records that are being deleted.
+    await clearCloudOutbox(uid);
+  }
+
   await Promise.all([
     deleteCollectionInBatches(`users/${uid}/expenses`),
     deleteCollectionInBatches(`users/${uid}/pendingTransactions`),

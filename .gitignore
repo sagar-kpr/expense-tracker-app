@@ -42,3 +42,7 @@ app-example
 # generated native folders
 /ios
 /android
+
+# generated logs and deploy cache
+.expo-web-*.log
+.firebase/

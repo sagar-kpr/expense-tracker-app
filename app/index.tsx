@@ -10,7 +10,7 @@ export default function Index() {
         justifyContent: "center",
       }}
     >
-      <ActivityIndicator color="#159B7D" />
+      <ActivityIndicator color="#0F7D63" />
     </View>
   );
 }

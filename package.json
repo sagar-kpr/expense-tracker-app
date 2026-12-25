@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "scripts": {
     "start": "expo start",
+    "dev": "expo start",
     "reset-project": "node ./scripts/reset-project.js",
     "android": "expo run:android",
     "ios": "expo run:ios",
@@ -14,7 +15,12 @@
     "test:repository-flows": "node --experimental-strip-types --test database/schema.test.mjs tests/repositoryFlows.test.mjs",
     "test:financial-metrics": "node --experimental-strip-types --test services/financialMetrics.test.mjs",
     "test:money": "node --experimental-strip-types --test utils/money.test.mjs",
-    "test:sms-parser": "node --experimental-strip-types --test utils/smsParser.test.mjs"
+    "test:sms-parser": "node --experimental-strip-types --test utils/smsParser.test.mjs",
+    "test:report": "node --experimental-strip-types --test features/report/reportHtml.test.mjs",
+    "test:titles": "node --experimental-strip-types --test services/transactionTitle.test.mjs",
+    "test:trends": "node --experimental-strip-types --test services/trends.test.mjs",
+    "test:planning": "node --experimental-strip-types --test services/planning.test.mjs",
+    "test:worker": "node --experimental-strip-types --test cloudflare-worker/src/index.test.mjs"
   },
   "dependencies": {
     "@expo/vector-icons": "^15.1.1",
